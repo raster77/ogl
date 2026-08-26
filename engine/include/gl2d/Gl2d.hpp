@@ -1,0 +1,30 @@
+#ifndef GL2D_HPP_
+#define GL2D_HPP_
+
+#include "gl2d/BlendMode.hpp"
+#include "gl2d/CircleShape.hpp"
+#include "gl2d/Clock.hpp"
+#include "gl2d/Color.hpp"
+#include "gl2d/ConvexShape.hpp"
+#include "gl2d/Drawable.hpp"
+#include "gl2d/Event.hpp"
+#include "gl2d/Font.hpp"
+#include "gl2d/Keyboard.hpp"
+#include "gl2d/Math.hpp"
+#include "gl2d/Mouse.hpp"
+#include "gl2d/PrimitiveArray.hpp"
+#include "gl2d/Rect.hpp"
+#include "gl2d/RectangleShape.hpp"
+#include "gl2d/RenderStates.hpp"
+#include "gl2d/RenderTexture.hpp"
+#include "gl2d/RenderWindow.hpp"
+#include "gl2d/Shader.hpp"
+#include "gl2d/Sprite.hpp"
+#include "gl2d/Text.hpp"
+#include "gl2d/Texture.hpp"
+#include "gl2d/Time.hpp"
+#include "gl2d/Transformable.hpp"
+#include "gl2d/Vertex.hpp"
+#include "gl2d/View.hpp"
+
+#endif /* GL2D_HPP_ */

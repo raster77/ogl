@@ -1,0 +1,393 @@
+#ifndef MATH_HPP_
+#define MATH_HPP_
+
+namespace gl2d {
+
+/**
+ * @brief Ratio of a circle's circumference to its diameter, as a single-precision constant.
+ */
+constexpr float PI = 3.14159265358979323846f;
+
+/**
+ * @brief Converts an angle expressed in degrees to radians.
+ *
+ * @param degrees Angle in degrees.
+ * @return The equivalent angle in radians.
+ */
+constexpr float toRadians(float degrees) {
+	return degrees * PI / 180.0f;
+}
+
+/**
+ * @brief A two-component floating point vector.
+ */
+struct Vec2 {
+	/** @brief First component. */
+	float x;
+
+	/** @brief Second component. */
+	float y;
+
+	/**
+	 * @brief Builds the zero vector.
+	 */
+	constexpr Vec2() : x(0.0f), y(0.0f) {
+	}
+
+	/**
+	 * @brief Builds a vector from its two components.
+	 *
+	 * @param x First component.
+	 * @param y Second component.
+	 */
+	constexpr Vec2(float x, float y) : x(x), y(y) {
+	}
+
+	/**
+	 * @brief Adds two vectors component-wise.
+	 *
+	 * @param other Vector to add.
+	 * @return The component-wise sum.
+	 */
+	constexpr Vec2 operator+(const Vec2& other) const {
+		return Vec2(x + other.x, y + other.y);
+	}
+
+	/**
+	 * @brief Subtracts two vectors component-wise.
+	 *
+	 * @param other Vector to subtract.
+	 * @return The component-wise difference.
+	 */
+	constexpr Vec2 operator-(const Vec2& other) const {
+		return Vec2(x - other.x, y - other.y);
+	}
+
+	/**
+	 * @brief Scales the vector by a scalar.
+	 *
+	 * @param scalar Scale factor applied to both components.
+	 * @return The scaled vector.
+	 */
+	constexpr Vec2 operator*(float scalar) const {
+		return Vec2(x * scalar, y * scalar);
+	}
+};
+
+/**
+ * @brief A three-component floating point vector.
+ */
+struct Vec3 {
+	/** @brief First component. */
+	float x;
+
+	/** @brief Second component. */
+	float y;
+
+	/** @brief Third component. */
+	float z;
+
+	/**
+	 * @brief Builds the zero vector.
+	 */
+	constexpr Vec3() : x(0.0f), y(0.0f), z(0.0f) {
+	}
+
+	/**
+	 * @brief Builds a vector from its three components.
+	 *
+	 * @param x First component.
+	 * @param y Second component.
+	 * @param z Third component.
+	 */
+	constexpr Vec3(float x, float y, float z) : x(x), y(y), z(z) {
+	}
+
+	/**
+	 * @brief Builds a vector by extending a 2D vector with a z component.
+	 *
+	 * @param xy Source x and y components.
+	 * @param z Third component, defaults to zero.
+	 */
+	constexpr explicit Vec3(const Vec2& xy, float z = 0.0f) : x(xy.x), y(xy.y), z(z) {
+	}
+
+	/**
+	 * @brief Adds two vectors component-wise.
+	 *
+	 * @param other Vector to add.
+	 * @return The component-wise sum.
+	 */
+	constexpr Vec3 operator+(const Vec3& other) const {
+		return Vec3(x + other.x, y + other.y, z + other.z);
+	}
+
+	/**
+	 * @brief Subtracts two vectors component-wise.
+	 *
+	 * @param other Vector to subtract.
+	 * @return The component-wise difference.
+	 */
+	constexpr Vec3 operator-(const Vec3& other) const {
+		return Vec3(x - other.x, y - other.y, z - other.z);
+	}
+
+	/**
+	 * @brief Scales the vector by a scalar.
+	 *
+	 * @param scalar Scale factor applied to all components.
+	 * @return The scaled vector.
+	 */
+	constexpr Vec3 operator*(float scalar) const {
+		return Vec3(x * scalar, y * scalar, z * scalar);
+	}
+};
+
+/**
+ * @brief A four-component floating point vector, typically used for colors or homogeneous coordinates.
+ */
+struct Vec4 {
+	/** @brief First component. */
+	float x;
+
+	/** @brief Second component. */
+	float y;
+
+	/** @brief Third component. */
+	float z;
+
+	/** @brief Fourth component. */
+	float w;
+
+	/**
+	 * @brief Builds the zero vector.
+	 */
+	constexpr Vec4() : x(0.0f), y(0.0f), z(0.0f), w(0.0f) {
+	}
+
+	/**
+	 * @brief Builds a vector from its four components.
+	 *
+	 * @param x First component.
+	 * @param y Second component.
+	 * @param z Third component.
+	 * @param w Fourth component.
+	 */
+	constexpr Vec4(float x, float y, float z, float w) : x(x), y(y), z(z), w(w) {
+	}
+
+	/**
+	 * @brief Builds a vector by extending a 3D vector with a w component.
+	 *
+	 * @param xyz Source x, y and z components.
+	 * @param w Fourth component.
+	 */
+	constexpr Vec4(const Vec3& xyz, float w) : x(xyz.x), y(xyz.y), z(xyz.z), w(w) {
+	}
+};
+
+/**
+ * @brief A 4x4 column-major matrix, laid out to match OpenGL's expected uniform data.
+ */
+class Mat4 {
+public:
+	/**
+	 * @brief Builds a matrix with all elements set to zero.
+	 */
+	constexpr Mat4() : elements{} {
+	}
+
+	/**
+	 * @brief Builds a matrix with the given value on its diagonal and zero elsewhere.
+	 *
+	 * @param diagonal Value placed on the main diagonal.
+	 */
+	constexpr explicit Mat4(float diagonal) : elements{} {
+		elements[0] = diagonal;
+		elements[5] = diagonal;
+		elements[10] = diagonal;
+		elements[15] = diagonal;
+	}
+
+	/**
+	 * @brief Builds the 4x4 identity matrix.
+	 *
+	 * @return The identity matrix.
+	 */
+	static constexpr Mat4 identity() {
+		return Mat4(1.0f);
+	}
+
+	/**
+	 * @brief Builds an orthographic projection matrix.
+	 *
+	 * @param left Left clipping plane.
+	 * @param right Right clipping plane.
+	 * @param bottom Bottom clipping plane.
+	 * @param top Top clipping plane.
+	 * @param nearPlane Near clipping plane.
+	 * @param farPlane Far clipping plane.
+	 * @return The orthographic projection matrix.
+	 */
+	static constexpr Mat4 ortho(float left, float right, float bottom, float top, float nearPlane,
+			float farPlane) {
+		Mat4 result = Mat4::identity();
+
+		result.elements[0] = 2.0f / (right - left);
+		result.elements[5] = 2.0f / (top - bottom);
+		result.elements[10] = -2.0f / (farPlane - nearPlane);
+		result.elements[12] = -(right + left) / (right - left);
+		result.elements[13] = -(top + bottom) / (top - bottom);
+		result.elements[14] = -(farPlane + nearPlane) / (farPlane - nearPlane);
+
+		return result;
+	}
+
+	/**
+	 * @brief Builds a translation matrix.
+	 *
+	 * @param translation Translation vector.
+	 * @return The translation matrix.
+	 */
+	static constexpr Mat4 translate(const Vec3& translation) {
+		Mat4 result = Mat4::identity();
+
+		result.elements[12] = translation.x;
+		result.elements[13] = translation.y;
+		result.elements[14] = translation.z;
+
+		return result;
+	}
+
+	/**
+	 * @brief Builds a rotation matrix around the Z axis.
+	 *
+	 * @param angleRadians Rotation angle, in radians.
+	 * @return The rotation matrix.
+	 * @note Not `constexpr`, unlike the rest of this header: it needs `std::cos`/`std::sin`.
+	 */
+	static Mat4 rotateZ(float angleRadians);
+
+	/**
+	 * @brief Builds a scale matrix.
+	 *
+	 * @param scaleVector Per-axis scale factors.
+	 * @return The scale matrix.
+	 */
+	static constexpr Mat4 scale(const Vec3& scaleVector) {
+		Mat4 result = Mat4::identity();
+
+		result.elements[0] = scaleVector.x;
+		result.elements[5] = scaleVector.y;
+		result.elements[10] = scaleVector.z;
+
+		return result;
+	}
+
+	/**
+	 * @brief Multiplies this matrix by another one.
+	 *
+	 * @param other Matrix to multiply with, applied first.
+	 * @return The resulting matrix, equivalent to `(*this) * other`.
+	 */
+	constexpr Mat4 multiply(const Mat4& other) const {
+		Mat4 result;
+
+		for (int col = 0; col < 4; ++col) {
+			for (int row = 0; row < 4; ++row) {
+				float sum = 0.0f;
+				for (int k = 0; k < 4; ++k) {
+					sum += elements[k * 4 + row] * other.elements[col * 4 + k];
+				}
+				result.elements[col * 4 + row] = sum;
+			}
+		}
+
+		return result;
+	}
+
+	/**
+	 * @brief Transforms a vector by this matrix.
+	 *
+	 * @param vector Vector to transform.
+	 * @return The transformed vector.
+	 */
+	constexpr Vec4 multiply(const Vec4& vector) const {
+		const float components[4] = { vector.x, vector.y, vector.z, vector.w };
+		float result[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+		for (int row = 0; row < 4; ++row) {
+			float sum = 0.0f;
+			for (int k = 0; k < 4; ++k) {
+				sum += elements[k * 4 + row] * components[k];
+			}
+			result[row] = sum;
+		}
+
+		return Vec4(result[0], result[1], result[2], result[3]);
+	}
+
+	/**
+	 * @brief Matrix-matrix multiplication operator.
+	 *
+	 * @param other Matrix to multiply with, applied first.
+	 * @return The resulting matrix.
+	 */
+	constexpr Mat4 operator*(const Mat4& other) const {
+		return multiply(other);
+	}
+
+	/**
+	 * @brief Matrix-vector multiplication operator.
+	 *
+	 * @param vector Vector to transform.
+	 * @return The transformed vector.
+	 */
+	constexpr Vec4 operator*(const Vec4& vector) const {
+		return multiply(vector);
+	}
+
+	/**
+	 * @brief Gives access to the raw column-major elements, ready to hand to `glUniformMatrix4fv`.
+	 *
+	 * @return Pointer to the first of the 16 matrix elements.
+	 */
+	constexpr const float* getData() const {
+		return elements;
+	}
+
+private:
+	/* Private with getData() as the only way in: exposing both an accessor and the raw array made
+	 * one of the two redundant. The static builders above are members, so they still write it. */
+	float elements[16];
+};
+
+/**
+ * @brief Transforms a point lying in the z = 0 plane by a matrix.
+ *
+ * Specialization of `Mat4::operator*(const Vec4&)` for 2D geometry: with `z = 0` and `w = 1`, only
+ * six of the matrix's sixteen values contribute, so this does six multiplications where the general
+ * product does sixteen. Every quad corner and every circle point goes through it.
+ *
+ * Assumes an affine transform, i.e. a last row of `(0, 0, 0, 1)`, as every matrix built by
+ * `Transformable` is: w comes out as 1, so the perspective divide this skips is a no-op. A
+ * projective matrix passed here -- from a user-defined `Drawable` calling `RenderWindow::drawQuad`
+ * or `drawCircle` -- would yield wrong geometry rather than an error.
+ *
+ * @param transform Local-to-world transform to apply.
+ * @param x Point's local x coordinate.
+ * @param y Point's local y coordinate.
+ * @return The transformed point.
+ */
+constexpr Vec3 transformPoint2D(const Mat4& transform, float x, float y) {
+	const float* m = transform.getData();
+
+	return Vec3(
+			m[0] * x + m[4] * y + m[12],
+			m[1] * x + m[5] * y + m[13],
+			m[2] * x + m[6] * y + m[14]);
+}
+
+} /* namespace gl2d */
+
+#endif /* MATH_HPP_ */

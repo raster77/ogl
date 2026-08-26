@@ -1,0 +1,139 @@
+#ifndef SHADER_HPP_
+#define SHADER_HPP_
+
+#include "gl2d/Math.hpp"
+
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+
+namespace gl2d {
+
+/**
+ * @brief An OpenGL shader program built from a vertex and a fragment shader source.
+ *
+ * The constructor issues OpenGL calls directly, so a `RenderWindow` must already exist (and be the
+ * current context) before constructing one: there is no lazy/deferred creation. The program belongs
+ * to the OpenGL context that was current when it was built, and deleting it needs that context to
+ * still exist: destroy every `Shader` before the `RenderWindow` that owns the context -- declaring
+ * it after the window is enough, since destruction runs in reverse order.
+ */
+class Shader {
+public:
+	/**
+	 * @brief Compiles and links a shader program from GLSL sources.
+	 *
+	 * Compile and link errors are logged to `std::cerr` and leave the shader invalid; callers are
+	 * expected to check `isValid` before using it.
+	 *
+	 * @param vertexSource GLSL source of the vertex stage.
+	 * @param fragmentSource GLSL source of the fragment stage.
+	 */
+	Shader(const std::string& vertexSource, const std::string& fragmentSource);
+
+	/**
+	 * @brief Deletes the underlying OpenGL program.
+	 */
+	~Shader();
+
+	Shader(const Shader&) = delete;
+	Shader& operator=(const Shader&) = delete;
+
+	/**
+	 * @brief Tells whether both stages compiled and the program linked successfully.
+	 *
+	 * @return `true` if the program can be used for drawing, `false` otherwise.
+	 */
+	bool isValid() const;
+
+	/**
+	 * @brief Makes this program the current one for subsequent draw calls.
+	 */
+	void bind() const;
+
+	/**
+	 * @brief Unbinds the current shader program.
+	 */
+	void unbind() const;
+
+	/**
+	 * @brief Sets an `int` uniform.
+	 *
+	 * Every setter binds this program first (`glUniform*` writes into whichever program is
+	 * currently bound, not into this one specifically), so calling any setter changes the caller's
+	 * currently bound program as a side effect -- an explicit `bind()` right before it is redundant,
+	 * and code that assumes a *different* shader stays bound across a setter call on this one will
+	 * be surprised.
+	 *
+	 * @param name Uniform name, as declared in the GLSL source.
+	 * @param value Value to set.
+	 */
+	void setInt(const std::string& name, int value);
+
+	/**
+	 * @brief Sets an `int` array uniform.
+	 *
+	 * @param name Uniform name, as declared in the GLSL source.
+	 * @param values Pointer to the first element of the array.
+	 * @param count Number of elements to upload.
+	 */
+	void setIntArray(const std::string& name, const int* values, uint32_t count);
+
+	/**
+	 * @brief Sets a `float` uniform.
+	 *
+	 * @param name Uniform name, as declared in the GLSL source.
+	 * @param value Value to set.
+	 */
+	void setFloat(const std::string& name, float value);
+
+	/**
+	 * @brief Sets a `vec3` uniform.
+	 *
+	 * @param name Uniform name, as declared in the GLSL source.
+	 * @param value Value to set.
+	 */
+	void setFloat3(const std::string& name, const Vec3& value);
+
+	/**
+	 * @brief Sets a `vec4` uniform.
+	 *
+	 * @param name Uniform name, as declared in the GLSL source.
+	 * @param value Value to set.
+	 */
+	void setFloat4(const std::string& name, const Vec4& value);
+
+	/**
+	 * @brief Sets a `mat4` uniform.
+	 *
+	 * @param name Uniform name, as declared in the GLSL source.
+	 * @param matrix Matrix to upload, in column-major order.
+	 */
+	void setMat4(const std::string& name, const Mat4& matrix);
+
+private:
+	/**
+	 * @brief Compiles a single shader stage.
+	 *
+	 * @param stageType GL shader stage type (e.g. `GL_VERTEX_SHADER`).
+	 * @param source GLSL source of the stage.
+	 * @return The compiled stage's OpenGL id, or 0 on failure.
+	 */
+	static uint32_t compileStage(uint32_t stageType, const std::string& source);
+
+	/**
+	 * @brief Resolves a uniform's location, caching the result.
+	 *
+	 * @param name Uniform name, as declared in the GLSL source.
+	 * @return The uniform's location, or -1 if it doesn't exist.
+	 */
+	int getUniformLocation(const std::string& name);
+
+	uint32_t rendererId;
+	bool valid;
+	std::unordered_map<std::string, int> uniformLocationCache;
+};
+
+} /* namespace gl2d */
+
+#endif /* SHADER_HPP_ */

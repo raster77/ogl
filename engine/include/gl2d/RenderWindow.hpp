@@ -1,0 +1,825 @@
+#ifndef RENDERWINDOW_HPP_
+#define RENDERWINDOW_HPP_
+
+#include "gl2d/BlendMode.hpp"
+#include "gl2d/Buffer.hpp"
+#include "gl2d/Color.hpp"
+#include "gl2d/Drawable.hpp"
+#include "gl2d/Event.hpp"
+#include "gl2d/Math.hpp"
+#include "gl2d/PrimitiveArray.hpp"
+#include "gl2d/RenderStates.hpp"
+#include "gl2d/RenderTexture.hpp"
+#include "gl2d/Shader.hpp"
+#include "gl2d/Texture.hpp"
+#include "gl2d/Vertex.hpp"
+#include "gl2d/VertexArray.hpp"
+#include "gl2d/View.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <queue>
+#include <string>
+#include <vector>
+
+struct GLFWwindow;
+
+namespace gl2d {
+
+/**
+ * @brief Construction parameters for a RenderWindow.
+ */
+struct WindowProps {
+	/** @brief Window title, shown in the title bar. */
+	std::string title;
+
+	/** @brief Initial window width, in pixels. */
+	int width;
+
+	/** @brief Initial window height, in pixels. */
+	int height;
+
+	/**
+	 * @brief How many quads one batch holds before it is flushed automatically.
+	 *
+	 * Sizes the renderer's buffers once, at creation: a window costs roughly
+	 * `maxQuads * 4 * sizeof(Vertex2D)` bytes on the CPU and as much again on the GPU, whether or
+	 * not it ever draws that many. Lower it for a window that draws little; raise it to spare draw
+	 * calls in a heavy scene. Clamped to at least 1 and at most 1 000 000.
+	 */
+	uint32_t maxQuads;
+
+	/**
+	 * @brief Builds a set of window properties.
+	 *
+	 * @param title Window title, shown in the title bar.
+	 * @param width Initial window width, in pixels.
+	 * @param height Initial window height, in pixels.
+	 * @param maxQuads Quads per batch; see the member's documentation.
+	 */
+	WindowProps(const std::string& title = "gl2d", int width = 1280, int height = 720,
+			uint32_t maxQuads = 10000);
+};
+
+/**
+ * @brief A window with an OpenGL 3.3 core context that `Drawable` objects can be drawn into, in the
+ * style of SFML's `sf::RenderWindow`.
+ *
+ * Typical usage mirrors SFML:
+ * @code
+ * gl2d::RenderWindow window(gl2d::WindowProps("my game", 1280, 720));
+ * while (!window.shouldClose()) {
+ *     window.clear(gl2d::Color::BLACK);
+ *     window.draw(someShape);
+ *     window.display();
+ * }
+ * @endcode
+ *
+ * Internally, quads submitted through `drawQuad` (by `RectangleShape` and `Sprite`) are batched
+ * into a single dynamic vertex buffer and flushed together, while `drawCircle` (used by
+ * `CircleShape`) issues its own draw call; both respect the order `draw` was called in, flushing
+ * the quad batch first whenever a circle is drawn in between.
+ */
+class RenderWindow {
+public:
+	/**
+	 * @brief Largest number of points a circle's outline can be approximated with.
+	 *
+	 * The renderer's circle vertex buffer is sized once for this many points, so `drawCircle`
+	 * clamps any higher count down to it.
+	 */
+	static constexpr uint32_t MAX_CIRCLE_POINTS = 128;
+
+	/**
+	 * @brief Creates the native window, its OpenGL context, and the internal rendering resources.
+	 *
+	 * If creation fails, the reason is reported on the standard error stream and the window is left
+	 * closed: `shouldClose` returns `true` right away and every drawing operation becomes a no-op,
+	 * so a regular render loop exits cleanly instead of using a context that does not exist.
+	 *
+	 * @param props Title and initial size of the window.
+	 */
+	explicit RenderWindow(const WindowProps& props);
+
+	/**
+	 * @brief Destroys the internal rendering resources and the native window.
+	 */
+	~RenderWindow();
+
+	RenderWindow(const RenderWindow&) = delete;
+	RenderWindow& operator=(const RenderWindow&) = delete;
+
+	/**
+	 * @brief Tells whether the user requested the window to close, or whether it was never opened.
+	 *
+	 * @return `true` if the window should close or failed to be created, `false` otherwise.
+	 */
+	bool shouldClose() const;
+
+	/**
+	 * @brief Asks the window to close, as if the user had requested it.
+	 *
+	 * Makes `shouldClose` return `true`; it does not destroy anything, so the current frame can
+	 * finish normally.
+	 */
+	void close();
+
+	/**
+	 * @brief Enables or disables vertical sync.
+	 *
+	 * @param enabled `true` to wait for vblank before swapping buffers.
+	 */
+	void setVSync(bool enabled);
+
+	/**
+	 * @brief Tells whether vertical sync is currently enabled.
+	 *
+	 * @return `true` if vertical sync is enabled.
+	 */
+	bool isVSync() const;
+
+	/**
+	 * @brief Caps the frame rate by sleeping at the end of `display()`.
+	 *
+	 * Padding out `display()` this way works whether or not vertical sync is enabled, but combining
+	 * both is redundant -- vsync alone already blocks each swap to the display's refresh rate.
+	 *
+	 * @param limit Maximum frames per second, or `0` to remove the limit (the default).
+	 */
+	void setFramerateLimit(uint32_t limit);
+
+	/**
+	 * @brief Gets the current frame rate cap.
+	 *
+	 * @return The current limit, in frames per second, or `0` if uncapped.
+	 */
+	uint32_t getFramerateLimit() const;
+
+	/**
+	 * @brief Gets the current framebuffer width.
+	 *
+	 * @return Width, in pixels.
+	 */
+	int getWidth() const;
+
+	/**
+	 * @brief Gets the current framebuffer height.
+	 *
+	 * @return Height, in pixels.
+	 */
+	int getHeight() const;
+
+	/**
+	 * @brief Gives access to the underlying GLFW window handle.
+	 *
+	 * @return The native `GLFWwindow` pointer.
+	 */
+	GLFWwindow* getNativeWindow() const;
+
+	/**
+	 * @brief Sets the view (2D camera) used to transform subsequently drawn geometry.
+	 *
+	 * Flushes any pending batched geometry first, so already-submitted draws keep using the
+	 * previous view.
+	 *
+	 * The active view is **not** adjusted when the window is resized -- the same world area stays
+	 * visible and its contents stretch, as in SFML. Handle a resize by setting a view yourself, or
+	 * by going back to `getDefaultView()`, which does follow the window.
+	 *
+	 * @param newView View to activate.
+	 */
+	void setView(const View& newView);
+
+	/**
+	 * @brief Sets the view used to render into a `RenderTexture`.
+	 *
+	 * Flushes any pending batched geometry first, same as `setView(const View&)` -- otherwise
+	 * quads already batched for `target` under its previous view would be drawn with the new one
+	 * instead once the batch is flushed.
+	 *
+	 * @param target Render texture whose view is being changed.
+	 * @param newView View to activate for `target`.
+	 */
+	void setView(RenderTexture& target, const View& newView);
+
+	/**
+	 * @brief Gets the currently active view.
+	 *
+	 * @return The current view.
+	 */
+	const View& getView() const;
+
+	/**
+	 * @brief Gets the view matching the window's own pixel dimensions.
+	 *
+	 * The view a freshly created window starts with, and the way back to unzoomed, unscrolled screen
+	 * coordinates after `setView`: `window.setView(window.getDefaultView())`. Typically used to draw
+	 * an interface on top of a scene rendered through a camera.
+	 *
+	 * It follows the framebuffer across resizes; the active view deliberately does not, so a caller's
+	 * camera survives one (the content stretches instead, as in SFML).
+	 *
+	 * @return The window-sized view.
+	 */
+	const View& getDefaultView() const;
+
+	/**
+	 * @brief Converts a pixel position in the window to world coordinates, through the active view.
+	 *
+	 * The counterpart of `setView`: once a view zooms, scrolls or rotates, a mouse position no longer
+	 * matches world coordinates, and this is what maps it back.
+	 *
+	 * Pixels here are *framebuffer* pixels (`getWidth()`/`getHeight()`), not window coordinates. The
+	 * two differ wherever the content scale is not 1 (a macOS Retina display, for instance), and
+	 * `glfwGetCursorPos` reports window coordinates: scale a mouse position by
+	 * `glfwGetWindowContentScale` before passing it here. The same applies to `mapCoordsToPixel`,
+	 * which returns framebuffer pixels, and to `WindowProps::width`/`height`, which are window
+	 * coordinates while the default view is sized from the framebuffer.
+	 *
+	 * @param pixel Position in framebuffer pixels, with `(0, 0)` at the top-left corner.
+	 * @return The matching world position.
+	 */
+	Vec2 mapPixelToCoords(const Vec2& pixel) const;
+
+	/**
+	 * @brief Converts a pixel position in the window to world coordinates, through a given view.
+	 *
+	 * @param pixel Position in framebuffer pixels, with `(0, 0)` at the top-left corner.
+	 * @param view View to interpret the pixel through.
+	 * @return The matching world position.
+	 */
+	Vec2 mapPixelToCoords(const Vec2& pixel, const View& view) const;
+
+	/**
+	 * @brief Converts a world position to its pixel position in the window, through the active view.
+	 *
+	 * @param point Position in world coordinates.
+	 * @return The matching position in framebuffer pixels, with `(0, 0)` at the top-left corner.
+	 */
+	Vec2 mapCoordsToPixel(const Vec2& point) const;
+
+	/**
+	 * @brief Converts a world position to its pixel position in the window, through a given view.
+	 *
+	 * @param point Position in world coordinates.
+	 * @param view View to project the point through.
+	 * @return The matching position in framebuffer pixels, with `(0, 0)` at the top-left corner.
+	 */
+	Vec2 mapCoordsToPixel(const Vec2& point, const View& view) const;
+
+	/**
+	 * @brief Clears the window and starts a new frame's batch.
+	 *
+	 * Drawing without clearing first is valid -- each draw path binds what it needs -- but leaves the
+	 * previous frame's pixels in place.
+	 *
+	 * @param color Color the framebuffer is cleared to.
+	 */
+	void clear(const Color& color = Color::BLACK);
+
+	/**
+	 * @brief Clears a `RenderTexture` and starts a new batch targeting it.
+	 *
+	 * Once cleared, `target` stays the active render target for `draw`/`drawQuad`/`drawCircle`
+	 * calls until the next `clear(...)` call (with or without a target) -- there is no implicit
+	 * switch back to the window.
+	 *
+	 * @param target Render texture to clear and target.
+	 * @param color Color the render texture is cleared to.
+	 */
+	void clear(RenderTexture& target, const Color& color = Color::BLACK);
+
+	/**
+	 * @brief Submits a drawable object for rendering.
+	 *
+	 * @param drawable Object to draw.
+	 * @param states Extra per-draw state (e.g. a custom shader) to draw with; defaults to the
+	 * engine's shared shader.
+	 */
+	void draw(const Drawable& drawable, const RenderStates& states = RenderStates());
+
+	/**
+	 * @brief Flushes any pending batched geometry and swaps the front and back buffers.
+	 *
+	 * Call once per frame, after every `draw` call for that frame. Unlike before events existed,
+	 * this no longer polls the OS for window/input events itself -- see `pollEvent`.
+	 */
+	void display();
+
+	/**
+	 * @brief Flushes any pending batched geometry targeting a `RenderTexture`.
+	 *
+	 * Unlike `display()`, this does not present anything -- there is no swap chain for an offscreen
+	 * target -- it only pushes pending quads/circles into `target`'s texture so it is safe to
+	 * sample (e.g. via `Sprite`) afterwards. `target` remains the active render target until the
+	 * next `clear(...)` call.
+	 *
+	 * @param target Render texture to flush.
+	 */
+	void display(RenderTexture& target);
+
+	/**
+	 * @brief Pops the next pending window/input event, if any, in the style of SFML 3's
+	 * `sf::Window::pollEvent`.
+	 *
+	 * The first call with no event already buffered pumps GLFW's event queue (what `display()` used
+	 * to do implicitly); further calls in the same batch just drain what was already collected. A
+	 * caller that never calls this never processes window/input events at all, matching SFML -- a
+	 * typical frame calls it in a loop until it returns an empty optional, before drawing:
+	 * @code
+	 * while (std::optional<gl2d::Event> event = window.pollEvent()) {
+	 *     if (event->is<gl2d::Event::Closed>()) {
+	 *         window.close();
+	 *     }
+	 * }
+	 * @endcode
+	 *
+	 * The OS close button raises `Event::Closed` rather than closing the window on its own, again as
+	 * in SFML: handle it by calling `close()`.
+	 *
+	 * @return The next event, or an empty optional if none is pending.
+	 */
+	std::optional<Event> pollEvent();
+
+	/**
+	 * @brief Low-level submission of an axis-aligned quad, used by `RectangleShape`, `Sprite` and
+	 * `Text`.
+	 *
+	 * The quad's local corners are `(0, 0)`, `(size.x, 0)`, `(size.x, size.y)`, `(0, size.y)`,
+	 * transformed by `transform` before being drawn.
+	 *
+	 * @param transform Local-to-world transform, typically from `Transformable::getTransform`.
+	 * @param size Local width and height of the quad.
+	 * @param color Tint color, multiplied with the texture if one is given.
+	 * @param texture Texture to sample, or an empty pointer for a solid-color quad.
+	 * @param customShader Shader to draw this quad with instead of the shared default; an empty or
+	 * invalid pointer uses the default. A custom shader is drawn immediately outside the quad
+	 * batch, so using one flushes any pending batched quads first. See `RenderStates` for the
+	 * uniform/attribute contract a custom shader must follow.
+	 * @param blendMode Blend mode to combine this quad's color with the framebuffer; defaults to
+	 * standard alpha blending. A batched quad whose blend mode differs from the one already
+	 * accumulated flushes the pending batch first, same as a texture that doesn't fit in the
+	 * remaining slots.
+	 * @param texCoordMin Texture coordinate sampled at the `(0, 0)` local corner; defaults to the
+	 * whole texture. `Text` passes a glyph's sub-rectangle in its font atlas here instead.
+	 * @param texCoordMax Texture coordinate sampled at the `(size.x, size.y)` local corner.
+	 */
+	void drawQuad(const Mat4& transform, const Vec2& size, const Color& color,
+			const std::shared_ptr<Texture2D>& texture = nullptr,
+			const std::shared_ptr<Shader>& customShader = nullptr,
+			const BlendMode& blendMode = BlendMode::ALPHA,
+			const Vec2& texCoordMin = Vec2(0.0f, 0.0f), const Vec2& texCoordMax = Vec2(1.0f, 1.0f));
+
+	/**
+	 * @brief Low-level submission of a filled circle, used by `CircleShape`.
+	 *
+	 * The circle's local center is `(radius, radius)`, matching the top-left-anchored local
+	 * bounding box `RectangleShape` and `Sprite` use, before being transformed by `transform`.
+	 *
+	 * @param transform Local-to-world transform, typically from `Transformable::getTransform`.
+	 * @param radius Circle radius, in local units.
+	 * @param pointCount Number of points approximating the circle's outline, clamped to
+	 * `MAX_CIRCLE_POINTS`; fewer than 3 points can't form a fan and nothing is drawn.
+	 * @param color Fill color.
+	 * @param customShader Shader to draw this circle with instead of the shared default; an empty
+	 * or invalid pointer uses the default. See `RenderStates` for the uniform/attribute contract a
+	 * custom shader must follow.
+	 * @param blendMode Blend mode to combine this circle's color with the framebuffer; defaults to
+	 * standard alpha blending. Circles are never batched, so this only affects this one draw call.
+	 */
+	void drawCircle(const Mat4& transform, float radius, uint32_t pointCount, const Color& color,
+			const std::shared_ptr<Shader>& customShader = nullptr,
+			const BlendMode& blendMode = BlendMode::ALPHA);
+
+	/**
+	 * @brief Low-level submission of a raw points/lines/triangles primitive, used by
+	 * `PrimitiveArray`.
+	 *
+	 * Vertex positions are local, transformed by `transform` before being drawn -- the same
+	 * contract `drawQuad`/`drawCircle` follow. Unlike those, each vertex carries its own color
+	 * rather than one shared fill color.
+	 *
+	 * @param transform Local-to-world transform, typically from `Transformable::getTransform`.
+	 * @param vertices Vertices to draw, assembled according to `type`.
+	 * @param count Number of vertices; a no-op if zero.
+	 * @param type How consecutive vertices assemble into points, lines or triangles.
+	 * @param customShader Shader to draw this primitive with instead of the shared default; an
+	 * empty or invalid pointer uses the default. See `RenderStates` for the uniform/attribute
+	 * contract a custom shader must follow -- as with `CircleShape`, texCoord is not meaningful
+	 * here and is always zero.
+	 * @param blendMode Blend mode to combine these vertices' colors with the framebuffer; defaults
+	 * to standard alpha blending. Primitives are never batched, so this only affects this one draw
+	 * call.
+	 */
+	void drawPrimitives(const Mat4& transform, const Vertex* vertices, std::size_t count,
+			PrimitiveType type, const std::shared_ptr<Shader>& customShader = nullptr,
+			const BlendMode& blendMode = BlendMode::ALPHA);
+
+	/**
+	 * @brief Gets the GLSL source of the vertex stage every quad and circle is drawn with by
+	 * default.
+	 *
+	 * A custom shader that only replaces the fragment stage can pass this straight to `Shader`'s
+	 * constructor instead of hand-writing a vertex stage that matches the required
+	 * attribute-location contract (`layout(location = 0..3)` for position/color/texCoord/texIndex)
+	 * and the `u_ViewProjection` uniform.
+	 *
+	 * @return The vertex shader source used internally for every quad and circle.
+	 */
+	static const char* getDefaultVertexSource();
+
+private:
+	static constexpr uint32_t MAX_TEXTURE_SLOTS = 8;
+
+	/** @brief Upper bound on `WindowProps::maxQuads`, so that the derived index count cannot overflow. */
+	static constexpr uint32_t MAX_QUADS_LIMIT = 1000000;
+
+	/**
+	 * @brief One CPU-side vertex, matching the layout the shared shader expects.
+	 */
+	struct Vertex2D {
+		Vec3 position;
+
+		/* Four normalized bytes rather than a Vec4: the GPU expands them to the same vec4 in [0, 1],
+		 * for 12 bytes less per vertex -- 28 instead of 40, a third of the batch's bandwidth. */
+		uint8_t color[4];
+
+		Vec2 texCoord;
+		float texIndex;
+	};
+
+	/* The BufferLayout built in initRenderer describes this struct a second time, independently.
+	 * Nothing else ties the two together, so a member added here that introduces padding would
+	 * silently desynchronize the CPU stride (sizeof) from the GPU one (layout.getStride()).
+	 * These pin down what the layout cannot express; initRenderer asserts the stride itself. */
+	static_assert(sizeof(Vertex2D) == 28, "the BufferLayout in initRenderer declares 28 bytes");
+	static_assert(offsetof(Vertex2D, color) == 12, "must follow Float3 a_Position");
+	static_assert(offsetof(Vertex2D, texCoord) == 16, "must follow UByte4 a_Color");
+	static_assert(offsetof(Vertex2D, texIndex) == 24, "must follow Float2 a_TexCoord");
+
+	/**
+	 * @brief Builds the vertex layout shared by the quad, circle and primitive buffers, describing
+	 * `Vertex2D`'s bytes to OpenGL.
+	 *
+	 * Single source of truth for that description, rather than one `BufferLayout` literal per
+	 * buffer that could drift out of sync with the others: `initRenderer` calls this for the quad
+	 * and circle buffers, and `ensurePrimitiveCapacity` calls it again whenever the primitive
+	 * buffer is (re)grown.
+	 *
+	 * @return The layout, ready to hand to `VertexBuffer::setLayout`; asserts it matches
+	 * `sizeof(Vertex2D)`.
+	 */
+	static BufferLayout vertex2DLayout();
+
+	/**
+	 * @brief Fills the four vertices of a transformed quad.
+	 *
+	 * Shared by the batched and the immediate quad paths, which must produce identical geometry.
+	 *
+	 * @param transform Local-to-world transform.
+	 * @param size Local width and height of the quad.
+	 * @param color Vertex color.
+	 * @param textureIndex Slot index written to each vertex's `texIndex`.
+	 * @param texCoordMin Texture coordinate at the `(0, 0)` local corner.
+	 * @param texCoordMax Texture coordinate at the `(size.x, size.y)` local corner.
+	 * @param vertices Destination for the four vertices.
+	 */
+	static void buildQuadVertices(const Mat4& transform, const Vec2& size, const Color& color,
+			float textureIndex, const Vec2& texCoordMin, const Vec2& texCoordMax, Vertex2D* vertices);
+
+	/**
+	 * @brief GLFW callback resizing the viewport of the window that was actually resized.
+	 *
+	 * Events are dispatched for every window in the process, so the resized window's context is made
+	 * current first: a plain `glViewport` would otherwise resize whichever framebuffer happens to be
+	 * current.
+	 *
+	 * @param nativeWindow GLFW handle of the resized window.
+	 * @param width New framebuffer width, in pixels.
+	 * @param height New framebuffer height, in pixels.
+	 */
+	static void framebufferSizeCallback(GLFWwindow* nativeWindow, int width, int height);
+
+	/**
+	 * @brief GLFW callback for the OS close button (or an equivalent close request).
+	 *
+	 * Cancels GLFW's default behaviour of marking the window as should-close on its own, so that --
+	 * as in SFML -- closing only happens once the application handles the resulting `Event::Closed`
+	 * and calls `close()` itself.
+	 *
+	 * @param nativeWindow GLFW handle of the window being asked to close.
+	 */
+	static void windowCloseCallback(GLFWwindow* nativeWindow);
+
+	/**
+	 * @brief GLFW callback enqueuing `Event::FocusGained`/`Event::FocusLost`.
+	 *
+	 * @param nativeWindow GLFW handle of the window whose focus changed.
+	 * @param focused Non-zero if the window gained focus, zero if it lost it.
+	 */
+	static void windowFocusCallback(GLFWwindow* nativeWindow, int focused);
+
+	/**
+	 * @brief GLFW callback enqueuing `Event::KeyPressed`/`Event::KeyReleased`.
+	 *
+	 * A held key auto-repeating is reported as another `Event::KeyPressed`, matching SFML's default
+	 * (key-repeat-enabled) behaviour.
+	 *
+	 * @param nativeWindow GLFW handle of the window that received the key event.
+	 * @param key GLFW key code.
+	 * @param scancode Platform-specific scancode, unused.
+	 * @param action `GLFW_PRESS`, `GLFW_RELEASE` or `GLFW_REPEAT`.
+	 * @param mods Bitmask of modifier keys held (`GLFW_MOD_*`).
+	 */
+	static void keyCallback(GLFWwindow* nativeWindow, int key, int scancode, int action, int mods);
+
+	/**
+	 * @brief GLFW callback enqueuing `Event::TextEntered`.
+	 *
+	 * @param nativeWindow GLFW handle of the window that received the character.
+	 * @param codepoint Unicode code point of the entered character.
+	 */
+	static void charCallback(GLFWwindow* nativeWindow, unsigned int codepoint);
+
+	/**
+	 * @brief GLFW callback enqueuing `Event::MouseButtonPressed`/`Event::MouseButtonReleased`.
+	 *
+	 * @param nativeWindow GLFW handle of the window that received the button event.
+	 * @param button GLFW mouse button code.
+	 * @param action `GLFW_PRESS` or `GLFW_RELEASE`.
+	 * @param mods Bitmask of modifier keys held, unused.
+	 */
+	static void mouseButtonCallback(GLFWwindow* nativeWindow, int button, int action, int mods);
+
+	/**
+	 * @brief GLFW callback enqueuing `Event::MouseMoved`.
+	 *
+	 * @param nativeWindow GLFW handle of the window the cursor moved within.
+	 * @param xpos New cursor X position.
+	 * @param ypos New cursor Y position.
+	 */
+	static void cursorPosCallback(GLFWwindow* nativeWindow, double xpos, double ypos);
+
+	/**
+	 * @brief GLFW callback enqueuing `Event::MouseWheelScrolled`.
+	 *
+	 * @param nativeWindow GLFW handle of the window that received the scroll.
+	 * @param xoffset Horizontal scroll amount.
+	 * @param yoffset Vertical scroll amount.
+	 */
+	static void scrollCallback(GLFWwindow* nativeWindow, double xoffset, double yoffset);
+
+	/**
+	 * @brief GLFW callback enqueuing `Event::MouseEntered`/`Event::MouseLeft`.
+	 *
+	 * @param nativeWindow GLFW handle of the window the cursor entered or left.
+	 * @param entered Non-zero if the cursor entered the window, zero if it left.
+	 */
+	static void cursorEnterCallback(GLFWwindow* nativeWindow, int entered);
+
+	/**
+	 * @brief Builds the view covering a framebuffer of the given size, top-left at `(0, 0)`.
+	 *
+	 * @param width Framebuffer width, in pixels.
+	 * @param height Framebuffer height, in pixels.
+	 * @return The matching view.
+	 */
+	static View viewForSize(int width, int height);
+
+	/**
+	 * @brief Creates the native window and loads OpenGL functions.
+	 *
+	 * @param props Title and initial size of the window.
+	 * @return `true` on success, `false` if GLFW, the window or the OpenGL loader failed.
+	 */
+	bool create(const WindowProps& props);
+
+	/**
+	 * @brief Tells whether the window and its rendering resources were created successfully.
+	 *
+	 * @return `true` if the window can be drawn into, `false` otherwise.
+	 */
+	bool isValid() const;
+
+	/**
+	 * @brief Destroys the window and terminates GLFW once the last window is gone.
+	 */
+	void shutdown();
+
+	/**
+	 * @brief Allocates the shared shader, quad geometry and default (white) texture.
+	 *
+	 * @return `true` on success, `false` if the shared shader failed to build.
+	 */
+	bool initRenderer();
+
+	/**
+	 * @brief Makes this window's OpenGL context current, unless it already is.
+	 *
+	 * Every GL call this class makes must go to its own context, otherwise a second window would
+	 * silently take over the first one's rendering.
+	 */
+	void makeContextCurrent() const;
+
+	/**
+	 * @brief Switches the active render target: flushes whatever was pending under the previous
+	 * one, then binds the new framebuffer/viewport and remembers the view to project with.
+	 *
+	 * Shared by `clear()`, `clear(RenderTexture&, ...)` and `display()`, so the target/viewport/view
+	 * stay consistent even if the caller never explicitly switches back to the window (`display()`
+	 * always rebinds it before presenting).
+	 *
+	 * @param framebufferId Framebuffer to bind (0 for the window's own).
+	 * @param width Target width, in pixels/texels.
+	 * @param height Target height, in pixels/texels.
+	 * @param view View subsequent flushes into this target should project with; must outlive the
+	 * time this target stays active. Its normalized viewport (see `View::setViewport`) is resolved
+	 * against `width`/`height` to size the actual `glViewport` call, so a view with a sub-rect
+	 * viewport only ever renders into that portion of the target.
+	 */
+	void bindRenderTarget(uint32_t framebufferId, int width, int height, const View* view);
+
+	/**
+	 * @brief Binds the shared default shader and refreshes its `u_ViewProjection` uniform.
+	 *
+	 * Called by every draw path that uses the default shader, right before it issues its draw call,
+	 * so that neither a missing `clear()` nor a program bound by user code in between can leave the
+	 * batch drawing with the wrong program or a stale view-projection matrix.
+	 */
+	void bindDefaultShader();
+
+	/**
+	 * @brief Binds a texture and a custom shader ahead of an immediate (non-batched) draw call.
+	 *
+	 * Binds `texture` (or the white texture if empty/invalid) to unit 0, then binds `customShader`
+	 * and sets its `u_ViewProjection` and `u_Texture` uniforms.
+	 *
+	 * @param customShader Custom shader to bind; must be valid.
+	 * @param texture Texture to sample, or an empty pointer to use the white texture.
+	 */
+	void bindCustomShaderForImmediateDraw(const std::shared_ptr<Shader>& customShader,
+			const std::shared_ptr<Texture2D>& texture);
+
+	/**
+	 * @brief Translates a blend mode to `GL_BLEND`-related state and applies it via
+	 * `glBlendFuncSeparate`/`glBlendEquationSeparate`.
+	 *
+	 * Called right before every draw call (batched or immediate), the same as
+	 * `bindDefaultShader` -- see the note on that pattern in `RenderWindow.cpp`.
+	 *
+	 * @param blendMode Blend mode to apply.
+	 */
+	void applyBlendMode(const BlendMode& blendMode);
+
+	/**
+	 * @brief Draws a single quad immediately with a custom shader, bypassing the quad batch.
+	 *
+	 * Flushes any pending batched quads first, to preserve draw order.
+	 *
+	 * @param transform Local-to-world transform.
+	 * @param size Local width and height of the quad.
+	 * @param color Tint color.
+	 * @param texture Texture to sample, or an empty pointer to use the white texture.
+	 * @param customShader Custom shader to draw with; must be valid.
+	 * @param blendMode Blend mode to draw this quad with.
+	 * @param texCoordMin Texture coordinate at the `(0, 0)` local corner.
+	 * @param texCoordMax Texture coordinate at the `(size.x, size.y)` local corner.
+	 */
+	void drawQuadImmediate(const Mat4& transform, const Vec2& size, const Color& color,
+			const std::shared_ptr<Texture2D>& texture, const std::shared_ptr<Shader>& customShader,
+			const BlendMode& blendMode, const Vec2& texCoordMin, const Vec2& texCoordMax);
+
+	/**
+	 * @brief Grows the primitive vertex array/buffer to hold at least `vertexCount` vertices,
+	 * rebuilding them if the current capacity falls short.
+	 *
+	 * Unlike the quad and circle buffers, a `PrimitiveArray` has no fixed upper size, so this
+	 * buffer grows on demand -- monotonically, so a later smaller call reuses the largest capacity
+	 * seen so far -- instead of being sized once in `initRenderer`.
+	 *
+	 * @param vertexCount Vertex count the buffer must be able to hold.
+	 */
+	void ensurePrimitiveCapacity(uint32_t vertexCount);
+
+	/**
+	 * @brief Binds the default shader, applies the batch's blend mode, uploads the pending quad
+	 * batch and issues its draw call.
+	 */
+	void flushQuadBatch();
+
+	/**
+	 * @brief Resets the CPU-side quad batch, releasing its texture slots, so new quads can be appended.
+	 */
+	void startQuadBatch();
+
+	/**
+	 * @brief Flushes and restarts the quad batch if the incoming quad doesn't fit in it.
+	 *
+	 * A restarted (or still-empty) batch adopts `blendMode` as the one every quad accumulated
+	 * into it from now on will be drawn with, until the batch is next flushed.
+	 *
+	 * @param texture Texture the incoming quad uses, which only costs a slot if the batch doesn't
+	 * already hold it.
+	 * @param blendMode Blend mode the incoming quad uses, which flushes the batch first if it
+	 * differs from the one already accumulated.
+	 */
+	void nextQuadBatchIfFull(const std::shared_ptr<Texture2D>& texture, const BlendMode& blendMode);
+
+	/**
+	 * @brief Looks up the slot a texture is already bound to in the current batch.
+	 *
+	 * @param texture Texture to look for.
+	 * @return Its slot index, or -1 if it isn't in the batch yet.
+	 */
+	int findTextureSlot(const Texture2D& texture) const;
+
+	/**
+	 * @brief Finds the texture's existing slot in the current batch, or assigns it a new one.
+	 *
+	 * @param texture Texture to look up or assign; an empty or invalid pointer resolves to the white
+	 * texture in slot 0.
+	 * @return The texture's slot index, to be written as a vertex's `texIndex`.
+	 */
+	float resolveTextureSlot(const std::shared_ptr<Texture2D>& texture);
+
+	GLFWwindow* nativeWindow;
+	bool vSync;
+
+	/* Cached rather than queried from GLFW on every getWidth()/getHeight() call; kept in sync by
+	 * framebufferSizeCallback and initialized once in create(). */
+	int framebufferWidth = 0;
+	int framebufferHeight = 0;
+
+	/* Frame rate cap: 0 means uncapped. lastFrameTime is the timestamp display() last finished at
+	 * (glfwGetTime()), used to measure how long the just-finished frame took before deciding how
+	 * long to sleep. */
+	uint32_t framerateLimit;
+	double lastFrameTime;
+
+	/* Declared in this order: maxVertices and maxIndices are derived from maxQuads in the member
+	 * initializer list, which runs in declaration order. */
+	uint32_t maxQuads;
+	uint32_t maxVertices;
+	uint32_t maxIndices;
+
+	static int windowCount;
+	static bool glfwInitialized;
+	static const RenderWindow* currentContextWindow;
+
+	std::shared_ptr<Shader> shader;
+	View currentView;
+	View defaultView;
+
+	/* The view the next flush should project with: &currentView for the window, or the address of
+	 * a RenderTexture's own view while it is the active target -- see bindRenderTarget. A pointer
+	 * rather than a copy so that a view mutation (always flushed first, see setView) is picked up
+	 * without needing to separately resync this field. */
+	const View* activeRenderView;
+
+	/* Filled by the GLFW callbacks registered in create(), drained by pollEvent(). */
+	std::queue<Event> eventQueue;
+
+	std::shared_ptr<VertexArray> quadVertexArray;
+	std::shared_ptr<VertexBuffer> quadVertexBuffer;
+	std::vector<Vertex2D> quadVertexBufferBase;
+	uint32_t quadVertexCount;
+	uint32_t quadIndexCount;
+
+	/* Dedicated, exactly-4-vertices buffer for drawQuadImmediate, sharing quadVertexArray's index
+	 * buffer: reusing quadVertexBuffer there would orphan its whole maxQuads-sized capacity (up to
+	 * 1.12 MB at the default 10000 quads) to upload 4 vertices. */
+	std::shared_ptr<VertexArray> immediateQuadVertexArray;
+	std::shared_ptr<VertexBuffer> immediateQuadVertexBuffer;
+
+	/* The blend mode every quad accumulated in the current batch is drawn with; set by
+	 * nextQuadBatchIfFull whenever the batch is (re)started, applied by flushQuadBatch. */
+	BlendMode currentBatchBlendMode;
+
+	std::array<std::shared_ptr<Texture2D>, MAX_TEXTURE_SLOTS> textureSlots;
+	uint32_t textureSlotIndex;
+	std::shared_ptr<Texture2D> whiteTexture;
+
+	std::shared_ptr<VertexArray> circleVertexArray;
+	std::shared_ptr<VertexBuffer> circleVertexBuffer;
+
+	/* Sized once in initRenderer and reused: building it per call allocated and freed once per circle
+	 * per frame, on the hot path. */
+	std::vector<Vertex2D> circleVertices;
+
+	/* Lazily created and grown by ensurePrimitiveCapacity, unlike the quad/circle buffers which are
+	 * sized once in initRenderer -- a PrimitiveArray has no equivalent of maxQuads/MAX_CIRCLE_POINTS
+	 * bounding how many vertices it can hold. */
+	std::shared_ptr<VertexArray> primitiveVertexArray;
+	std::shared_ptr<VertexBuffer> primitiveVertexBuffer;
+	uint32_t primitiveVertexCapacity = 0;
+
+	/* Reused across drawPrimitives calls the same way quadVertexBufferBase/circleVertices are. */
+	std::vector<Vertex2D> primitiveVerticesBase;
+};
+
+} /* namespace gl2d */
+
+#endif /* RENDERWINDOW_HPP_ */

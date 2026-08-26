@@ -1,0 +1,1264 @@
+#include "gl2d/RenderWindow.hpp"
+
+#include <glad/gl.h>
+#include <GLFW/glfw3.h>
+
+#include <algorithm>
+#include <cassert>
+#include <chrono>
+#include <cmath>
+#include <iostream>
+#include <thread>
+
+namespace gl2d {
+
+int RenderWindow::windowCount = 0;
+bool RenderWindow::glfwInitialized = false;
+const RenderWindow* RenderWindow::currentContextWindow = nullptr;
+
+WindowProps::WindowProps(const std::string& title, int width, int height, uint32_t maxQuads) :
+		title(title), width(width), height(height), maxQuads(maxQuads) {
+}
+
+/**
+ * @brief Copies a color into a vertex's four normalized bytes.
+ *
+ * @param destination Vertex color field to fill.
+ * @param color Color to store.
+ */
+static void writeVertexColor(uint8_t (&destination)[4], const Color& color) {
+	destination[0] = color.r;
+	destination[1] = color.g;
+	destination[2] = color.b;
+	destination[3] = color.a;
+}
+
+View RenderWindow::viewForSize(int width, int height) {
+	Vec2 size(static_cast<float>(width), static_cast<float>(height));
+	return View(size * 0.5f, size);
+}
+
+/**
+ * @brief Resolves a view's normalized viewport into pixel coordinates of a target of the given
+ * size, in the same top-left-origin, Y-down convention as `mapPixelToCoords`/`mapCoordsToPixel`.
+ *
+ * @param view View whose viewport to resolve.
+ * @param width Target width, in pixels/texels.
+ * @param height Target height, in pixels/texels.
+ * @param outPosition Set to the viewport's top-left corner, in pixels.
+ * @param outSize Set to the viewport's width and height, in pixels.
+ */
+static void resolveViewportPixels(const View& view, int width, int height, Vec2& outPosition,
+		Vec2& outSize) {
+	outPosition = Vec2(view.getViewportPosition().x * static_cast<float>(width),
+			view.getViewportPosition().y * static_cast<float>(height));
+	outSize = Vec2(view.getViewportSize().x * static_cast<float>(width),
+			view.getViewportSize().y * static_cast<float>(height));
+}
+
+/**
+ * @brief Converts a window-coordinate position (as GLFW callbacks report) to framebuffer pixels.
+ *
+ * `getWidth`/`getHeight` -- and so `mapPixelToCoords`/`mapCoordsToPixel` -- work in framebuffer
+ * pixels, while GLFW's mouse callbacks report window coordinates; the two differ wherever the
+ * content scale isn't 1 (a HiDPI/Retina display, or `GLFW_SCALE_TO_MONITOR`). Converting here keeps
+ * every `Event` mouse position directly usable with those, the same way `Mouse::getPosition` does.
+ *
+ * @param nativeWindow Window the position was reported for.
+ * @param windowX Window-coordinate X position.
+ * @param windowY Window-coordinate Y position.
+ * @return The matching position, in framebuffer pixels.
+ */
+static Vec2 windowToFramebufferPosition(GLFWwindow* nativeWindow, double windowX, double windowY) {
+	int windowWidth = 0;
+	int windowHeight = 0;
+	glfwGetWindowSize(nativeWindow, &windowWidth, &windowHeight);
+
+	int framebufferWidth = 0;
+	int framebufferHeight = 0;
+	glfwGetFramebufferSize(nativeWindow, &framebufferWidth, &framebufferHeight);
+
+	double scaleX = (windowWidth > 0) ? static_cast<double>(framebufferWidth) / windowWidth : 1.0;
+	double scaleY = (windowHeight > 0) ? static_cast<double>(framebufferHeight) / windowHeight : 1.0;
+
+	return Vec2(static_cast<float>(windowX * scaleX), static_cast<float>(windowY * scaleY));
+}
+
+/**
+ * @brief Maps a GLFW key code to a `Keyboard::Key`.
+ *
+ * The reverse of `toGlfwKey` in `Keyboard.cpp` -- see that function's comment for why the mapping
+ * is kept as two independent switches rather than one shared table.
+ *
+ * @param glfwKey GLFW key code, as received by `keyCallback`.
+ * @return The matching key, or `Keyboard::Key::Unknown` if there is none.
+ */
+static Keyboard::Key keyFromGlfw(int glfwKey) {
+	switch (glfwKey) {
+		case GLFW_KEY_A: return Keyboard::Key::A;
+		case GLFW_KEY_B: return Keyboard::Key::B;
+		case GLFW_KEY_C: return Keyboard::Key::C;
+		case GLFW_KEY_D: return Keyboard::Key::D;
+		case GLFW_KEY_E: return Keyboard::Key::E;
+		case GLFW_KEY_F: return Keyboard::Key::F;
+		case GLFW_KEY_G: return Keyboard::Key::G;
+		case GLFW_KEY_H: return Keyboard::Key::H;
+		case GLFW_KEY_I: return Keyboard::Key::I;
+		case GLFW_KEY_J: return Keyboard::Key::J;
+		case GLFW_KEY_K: return Keyboard::Key::K;
+		case GLFW_KEY_L: return Keyboard::Key::L;
+		case GLFW_KEY_M: return Keyboard::Key::M;
+		case GLFW_KEY_N: return Keyboard::Key::N;
+		case GLFW_KEY_O: return Keyboard::Key::O;
+		case GLFW_KEY_P: return Keyboard::Key::P;
+		case GLFW_KEY_Q: return Keyboard::Key::Q;
+		case GLFW_KEY_R: return Keyboard::Key::R;
+		case GLFW_KEY_S: return Keyboard::Key::S;
+		case GLFW_KEY_T: return Keyboard::Key::T;
+		case GLFW_KEY_U: return Keyboard::Key::U;
+		case GLFW_KEY_V: return Keyboard::Key::V;
+		case GLFW_KEY_W: return Keyboard::Key::W;
+		case GLFW_KEY_X: return Keyboard::Key::X;
+		case GLFW_KEY_Y: return Keyboard::Key::Y;
+		case GLFW_KEY_Z: return Keyboard::Key::Z;
+		case GLFW_KEY_0: return Keyboard::Key::Num0;
+		case GLFW_KEY_1: return Keyboard::Key::Num1;
+		case GLFW_KEY_2: return Keyboard::Key::Num2;
+		case GLFW_KEY_3: return Keyboard::Key::Num3;
+		case GLFW_KEY_4: return Keyboard::Key::Num4;
+		case GLFW_KEY_5: return Keyboard::Key::Num5;
+		case GLFW_KEY_6: return Keyboard::Key::Num6;
+		case GLFW_KEY_7: return Keyboard::Key::Num7;
+		case GLFW_KEY_8: return Keyboard::Key::Num8;
+		case GLFW_KEY_9: return Keyboard::Key::Num9;
+		case GLFW_KEY_ESCAPE: return Keyboard::Key::Escape;
+		case GLFW_KEY_LEFT_CONTROL: return Keyboard::Key::LControl;
+		case GLFW_KEY_LEFT_SHIFT: return Keyboard::Key::LShift;
+		case GLFW_KEY_LEFT_ALT: return Keyboard::Key::LAlt;
+		case GLFW_KEY_LEFT_SUPER: return Keyboard::Key::LSystem;
+		case GLFW_KEY_RIGHT_CONTROL: return Keyboard::Key::RControl;
+		case GLFW_KEY_RIGHT_SHIFT: return Keyboard::Key::RShift;
+		case GLFW_KEY_RIGHT_ALT: return Keyboard::Key::RAlt;
+		case GLFW_KEY_RIGHT_SUPER: return Keyboard::Key::RSystem;
+		case GLFW_KEY_MENU: return Keyboard::Key::Menu;
+		case GLFW_KEY_LEFT_BRACKET: return Keyboard::Key::LBracket;
+		case GLFW_KEY_RIGHT_BRACKET: return Keyboard::Key::RBracket;
+		case GLFW_KEY_SEMICOLON: return Keyboard::Key::Semicolon;
+		case GLFW_KEY_COMMA: return Keyboard::Key::Comma;
+		case GLFW_KEY_PERIOD: return Keyboard::Key::Period;
+		case GLFW_KEY_APOSTROPHE: return Keyboard::Key::Quote;
+		case GLFW_KEY_SLASH: return Keyboard::Key::Slash;
+		case GLFW_KEY_BACKSLASH: return Keyboard::Key::Backslash;
+		case GLFW_KEY_GRAVE_ACCENT: return Keyboard::Key::Tilde;
+		case GLFW_KEY_EQUAL: return Keyboard::Key::Equal;
+		case GLFW_KEY_MINUS: return Keyboard::Key::Hyphen;
+		case GLFW_KEY_SPACE: return Keyboard::Key::Space;
+		case GLFW_KEY_ENTER: return Keyboard::Key::Enter;
+		case GLFW_KEY_BACKSPACE: return Keyboard::Key::Backspace;
+		case GLFW_KEY_TAB: return Keyboard::Key::Tab;
+		case GLFW_KEY_PAGE_UP: return Keyboard::Key::PageUp;
+		case GLFW_KEY_PAGE_DOWN: return Keyboard::Key::PageDown;
+		case GLFW_KEY_END: return Keyboard::Key::End;
+		case GLFW_KEY_HOME: return Keyboard::Key::Home;
+		case GLFW_KEY_INSERT: return Keyboard::Key::Insert;
+		case GLFW_KEY_DELETE: return Keyboard::Key::Delete;
+		case GLFW_KEY_KP_ADD: return Keyboard::Key::Add;
+		case GLFW_KEY_KP_SUBTRACT: return Keyboard::Key::Subtract;
+		case GLFW_KEY_KP_MULTIPLY: return Keyboard::Key::Multiply;
+		case GLFW_KEY_KP_DIVIDE: return Keyboard::Key::Divide;
+		case GLFW_KEY_LEFT: return Keyboard::Key::Left;
+		case GLFW_KEY_RIGHT: return Keyboard::Key::Right;
+		case GLFW_KEY_UP: return Keyboard::Key::Up;
+		case GLFW_KEY_DOWN: return Keyboard::Key::Down;
+		case GLFW_KEY_KP_0: return Keyboard::Key::Numpad0;
+		case GLFW_KEY_KP_1: return Keyboard::Key::Numpad1;
+		case GLFW_KEY_KP_2: return Keyboard::Key::Numpad2;
+		case GLFW_KEY_KP_3: return Keyboard::Key::Numpad3;
+		case GLFW_KEY_KP_4: return Keyboard::Key::Numpad4;
+		case GLFW_KEY_KP_5: return Keyboard::Key::Numpad5;
+		case GLFW_KEY_KP_6: return Keyboard::Key::Numpad6;
+		case GLFW_KEY_KP_7: return Keyboard::Key::Numpad7;
+		case GLFW_KEY_KP_8: return Keyboard::Key::Numpad8;
+		case GLFW_KEY_KP_9: return Keyboard::Key::Numpad9;
+		case GLFW_KEY_F1: return Keyboard::Key::F1;
+		case GLFW_KEY_F2: return Keyboard::Key::F2;
+		case GLFW_KEY_F3: return Keyboard::Key::F3;
+		case GLFW_KEY_F4: return Keyboard::Key::F4;
+		case GLFW_KEY_F5: return Keyboard::Key::F5;
+		case GLFW_KEY_F6: return Keyboard::Key::F6;
+		case GLFW_KEY_F7: return Keyboard::Key::F7;
+		case GLFW_KEY_F8: return Keyboard::Key::F8;
+		case GLFW_KEY_F9: return Keyboard::Key::F9;
+		case GLFW_KEY_F10: return Keyboard::Key::F10;
+		case GLFW_KEY_F11: return Keyboard::Key::F11;
+		case GLFW_KEY_F12: return Keyboard::Key::F12;
+		case GLFW_KEY_F13: return Keyboard::Key::F13;
+		case GLFW_KEY_F14: return Keyboard::Key::F14;
+		case GLFW_KEY_F15: return Keyboard::Key::F15;
+		case GLFW_KEY_PAUSE: return Keyboard::Key::Pause;
+		default: return Keyboard::Key::Unknown;
+	}
+}
+
+/**
+ * @brief Maps a GLFW mouse button code to a `Mouse::Button`.
+ *
+ * @param glfwButton GLFW mouse button code, as received by `mouseButtonCallback`.
+ * @param outButton Set to the matching button on success; left untouched otherwise.
+ * @return `true` if `glfwButton` maps to a known `Mouse::Button`, `false` for e.g. a GLFW button
+ * beyond the five SFML-style ones this engine exposes.
+ */
+static bool tryMouseButtonFromGlfw(int glfwButton, Mouse::Button& outButton) {
+	switch (glfwButton) {
+		case GLFW_MOUSE_BUTTON_LEFT: outButton = Mouse::Button::Left; return true;
+		case GLFW_MOUSE_BUTTON_RIGHT: outButton = Mouse::Button::Right; return true;
+		case GLFW_MOUSE_BUTTON_MIDDLE: outButton = Mouse::Button::Middle; return true;
+		case GLFW_MOUSE_BUTTON_4: outButton = Mouse::Button::Extra1; return true;
+		case GLFW_MOUSE_BUTTON_5: outButton = Mouse::Button::Extra2; return true;
+		default: return false;
+	}
+}
+
+void RenderWindow::framebufferSizeCallback(GLFWwindow* nativeWindow, int width, int height) {
+	/* glfwPollEvents dispatches the events of every window in the process, so this can fire while a
+	 * different window's context is current: glViewport would then resize the wrong framebuffer. */
+	RenderWindow* window = static_cast<RenderWindow*>(glfwGetWindowUserPointer(nativeWindow));
+	if (window) {
+		window->makeContextCurrent();
+
+		window->framebufferWidth = width;
+		window->framebufferHeight = height;
+
+		/* Only the default view follows the framebuffer; the active one is left alone so that a
+		 * caller's camera survives a resize. A minimized window reports 0x0, which would make a view
+		 * that maps nothing, so keep the last usable one. */
+		if (width > 0 && height > 0) {
+			window->defaultView = viewForSize(width, height);
+		}
+
+		window->eventQueue.push(Event(Event::Resized{ width, height }));
+
+		/* This resets the viewport to the full framebuffer, ignoring the active view's viewport
+		 * (see `bindRenderTarget`); the next `clear()` re-applies the correct one. */
+		glViewport(0, 0, width, height);
+	}
+}
+
+void RenderWindow::windowCloseCallback(GLFWwindow* nativeWindow) {
+	glfwSetWindowShouldClose(nativeWindow, GLFW_FALSE);
+
+	RenderWindow* window = static_cast<RenderWindow*>(glfwGetWindowUserPointer(nativeWindow));
+	if (window) {
+		window->eventQueue.push(Event(Event::Closed{}));
+	}
+}
+
+void RenderWindow::windowFocusCallback(GLFWwindow* nativeWindow, int focused) {
+	RenderWindow* window = static_cast<RenderWindow*>(glfwGetWindowUserPointer(nativeWindow));
+	if (!window) {
+		return;
+	}
+
+	if (focused) {
+		window->eventQueue.push(Event(Event::FocusGained{}));
+	} else {
+		window->eventQueue.push(Event(Event::FocusLost{}));
+	}
+}
+
+void RenderWindow::keyCallback(GLFWwindow* nativeWindow, int key, int /* scancode */, int action, int mods) {
+	RenderWindow* window = static_cast<RenderWindow*>(glfwGetWindowUserPointer(nativeWindow));
+	if (!window || (action != GLFW_PRESS && action != GLFW_RELEASE && action != GLFW_REPEAT)) {
+		return;
+	}
+
+	Keyboard::Key code = keyFromGlfw(key);
+	bool alt = (mods & GLFW_MOD_ALT) != 0;
+	bool control = (mods & GLFW_MOD_CONTROL) != 0;
+	bool shift = (mods & GLFW_MOD_SHIFT) != 0;
+	bool system = (mods & GLFW_MOD_SUPER) != 0;
+
+	if (action == GLFW_RELEASE) {
+		window->eventQueue.push(Event(Event::KeyReleased{ code, alt, control, shift, system }));
+	} else {
+		/* GLFW_PRESS and GLFW_REPEAT both surface as KeyPressed, matching SFML's default
+		 * key-repeat-enabled behaviour. */
+		window->eventQueue.push(Event(Event::KeyPressed{ code, alt, control, shift, system }));
+	}
+}
+
+void RenderWindow::charCallback(GLFWwindow* nativeWindow, unsigned int codepoint) {
+	RenderWindow* window = static_cast<RenderWindow*>(glfwGetWindowUserPointer(nativeWindow));
+	if (window) {
+		window->eventQueue.push(Event(Event::TextEntered{ static_cast<char32_t>(codepoint) }));
+	}
+}
+
+void RenderWindow::mouseButtonCallback(GLFWwindow* nativeWindow, int button, int action, int /* mods */) {
+	RenderWindow* window = static_cast<RenderWindow*>(glfwGetWindowUserPointer(nativeWindow));
+	Mouse::Button mappedButton;
+	if (!window || !tryMouseButtonFromGlfw(button, mappedButton)) {
+		return;
+	}
+
+	double x = 0.0;
+	double y = 0.0;
+	glfwGetCursorPos(nativeWindow, &x, &y);
+	Vec2 position = windowToFramebufferPosition(nativeWindow, x, y);
+
+	if (action == GLFW_PRESS) {
+		window->eventQueue.push(Event(Event::MouseButtonPressed{ mappedButton, position }));
+	} else if (action == GLFW_RELEASE) {
+		window->eventQueue.push(Event(Event::MouseButtonReleased{ mappedButton, position }));
+	}
+}
+
+void RenderWindow::cursorPosCallback(GLFWwindow* nativeWindow, double xpos, double ypos) {
+	RenderWindow* window = static_cast<RenderWindow*>(glfwGetWindowUserPointer(nativeWindow));
+	if (window) {
+		Vec2 position = windowToFramebufferPosition(nativeWindow, xpos, ypos);
+		window->eventQueue.push(Event(Event::MouseMoved{ position }));
+	}
+}
+
+void RenderWindow::scrollCallback(GLFWwindow* nativeWindow, double xoffset, double yoffset) {
+	RenderWindow* window = static_cast<RenderWindow*>(glfwGetWindowUserPointer(nativeWindow));
+	if (!window) {
+		return;
+	}
+
+	double x = 0.0;
+	double y = 0.0;
+	glfwGetCursorPos(nativeWindow, &x, &y);
+	Vec2 position = windowToFramebufferPosition(nativeWindow, x, y);
+
+	window->eventQueue.push(Event(Event::MouseWheelScrolled{
+			static_cast<float>(xoffset), static_cast<float>(yoffset), position }));
+}
+
+void RenderWindow::cursorEnterCallback(GLFWwindow* nativeWindow, int entered) {
+	RenderWindow* window = static_cast<RenderWindow*>(glfwGetWindowUserPointer(nativeWindow));
+	if (!window) {
+		return;
+	}
+
+	if (entered) {
+		window->eventQueue.push(Event(Event::MouseEntered{}));
+	} else {
+		window->eventQueue.push(Event(Event::MouseLeft{}));
+	}
+}
+
+static void glfwErrorCallback(int errorCode, const char* description) {
+	std::cerr << "[GLFW] error " << errorCode << ": " << description << std::endl;
+}
+
+/**
+ * @brief Maps a `BlendMode::Factor` to the matching `GL_*` blend factor.
+ *
+ * @param factor Factor to translate.
+ * @return The matching `GL_*` enum.
+ */
+static GLenum toGlBlendFactor(BlendMode::Factor factor) {
+	/* Deliberately no default label: -Wswitch (armed as -Werror=switch by engine/CMakeLists.txt)
+	 * then flags a Factor added later without an entry here, instead of letting it silently fall
+	 * back to GL_ONE -- the same reasoning as shaderDataTypeInfo's switch in Buffer.cpp. */
+	switch (factor) {
+		case BlendMode::Factor::Zero: return GL_ZERO;
+		case BlendMode::Factor::One: return GL_ONE;
+		case BlendMode::Factor::SrcColor: return GL_SRC_COLOR;
+		case BlendMode::Factor::OneMinusSrcColor: return GL_ONE_MINUS_SRC_COLOR;
+		case BlendMode::Factor::DstColor: return GL_DST_COLOR;
+		case BlendMode::Factor::OneMinusDstColor: return GL_ONE_MINUS_DST_COLOR;
+		case BlendMode::Factor::SrcAlpha: return GL_SRC_ALPHA;
+		case BlendMode::Factor::OneMinusSrcAlpha: return GL_ONE_MINUS_SRC_ALPHA;
+		case BlendMode::Factor::DstAlpha: return GL_DST_ALPHA;
+		case BlendMode::Factor::OneMinusDstAlpha: return GL_ONE_MINUS_DST_ALPHA;
+	}
+
+	return GL_ONE;
+}
+
+/**
+ * @brief Maps a `BlendMode::Equation` to the matching `GL_*` blend equation.
+ *
+ * @param equation Equation to translate.
+ * @return The matching `GL_*` enum.
+ */
+static GLenum toGlBlendEquation(BlendMode::Equation equation) {
+	/* Deliberately no default label, for the same reason as toGlBlendFactor above. */
+	switch (equation) {
+		case BlendMode::Equation::Add: return GL_FUNC_ADD;
+		case BlendMode::Equation::Subtract: return GL_FUNC_SUBTRACT;
+		case BlendMode::Equation::ReverseSubtract: return GL_FUNC_REVERSE_SUBTRACT;
+	}
+
+	return GL_FUNC_ADD;
+}
+
+/**
+ * @brief Maps a `PrimitiveType` to the matching `GL_*` primitive mode.
+ *
+ * @param type Primitive type to translate.
+ * @return The matching `GL_*` enum.
+ */
+static GLenum toGlPrimitiveType(PrimitiveType type) {
+	/* Deliberately no default label, for the same reason as toGlBlendFactor above. */
+	switch (type) {
+		case PrimitiveType::Points: return GL_POINTS;
+		case PrimitiveType::Lines: return GL_LINES;
+		case PrimitiveType::LineStrip: return GL_LINE_STRIP;
+		case PrimitiveType::Triangles: return GL_TRIANGLES;
+		case PrimitiveType::TriangleStrip: return GL_TRIANGLE_STRIP;
+		case PrimitiveType::TriangleFan: return GL_TRIANGLE_FAN;
+	}
+
+	return GL_POINTS;
+}
+
+static const char* QUAD_VERTEX_SOURCE = R"(
+#version 330 core
+
+layout(location = 0) in vec3 a_Position;
+layout(location = 1) in vec4 a_Color;
+layout(location = 2) in vec2 a_TexCoord;
+layout(location = 3) in float a_TexIndex;
+
+uniform mat4 u_ViewProjection;
+
+out vec4 v_Color;
+out vec2 v_TexCoord;
+flat out int v_TexIndex;
+
+void main()
+{
+	v_Color = a_Color;
+	v_TexCoord = a_TexCoord;
+	v_TexIndex = int(a_TexIndex);
+	gl_Position = u_ViewProjection * vec4(a_Position, 1.0);
+}
+)";
+
+static const char* QUAD_FRAGMENT_SOURCE = R"(
+#version 330 core
+
+layout(location = 0) out vec4 o_Color;
+
+in vec4 v_Color;
+in vec2 v_TexCoord;
+flat in int v_TexIndex;
+
+uniform sampler2D u_Textures[8];
+
+void main()
+{
+	vec4 texColor = v_Color;
+
+	switch (v_TexIndex)
+	{
+		case 0: texColor *= texture(u_Textures[0], v_TexCoord); break;
+		case 1: texColor *= texture(u_Textures[1], v_TexCoord); break;
+		case 2: texColor *= texture(u_Textures[2], v_TexCoord); break;
+		case 3: texColor *= texture(u_Textures[3], v_TexCoord); break;
+		case 4: texColor *= texture(u_Textures[4], v_TexCoord); break;
+		case 5: texColor *= texture(u_Textures[5], v_TexCoord); break;
+		case 6: texColor *= texture(u_Textures[6], v_TexCoord); break;
+		case 7: texColor *= texture(u_Textures[7], v_TexCoord); break;
+	}
+
+	o_Color = texColor;
+}
+)";
+
+RenderWindow::RenderWindow(const WindowProps& props) :
+		nativeWindow(nullptr), vSync(true), framerateLimit(0), lastFrameTime(0.0),
+		maxQuads(std::clamp(props.maxQuads, 1u, MAX_QUADS_LIMIT)), maxVertices(maxQuads * 4),
+		maxIndices(maxQuads * 6), activeRenderView(&currentView), quadVertexCount(0),
+		quadIndexCount(0), textureSlotIndex(1) {
+	if (props.maxQuads < 1u || props.maxQuads > MAX_QUADS_LIMIT) {
+		std::cerr << "[gl2d] maxQuads (" << props.maxQuads << ") out of range, clamped to "
+				<< maxQuads << std::endl;
+	}
+
+	if (!create(props)) {
+		return;
+	}
+
+	if (!initRenderer()) {
+		shutdown();
+		return;
+	}
+
+	defaultView = viewForSize(getWidth(), getHeight());
+	currentView = defaultView;
+}
+
+RenderWindow::~RenderWindow() {
+	/* These GL objects live in this window's context, not in whichever one happens to be current. */
+	makeContextCurrent();
+
+	shader.reset();
+	quadVertexArray.reset();
+	quadVertexBuffer.reset();
+	immediateQuadVertexArray.reset();
+	immediateQuadVertexBuffer.reset();
+	circleVertexArray.reset();
+	circleVertexBuffer.reset();
+	primitiveVertexArray.reset();
+	primitiveVertexBuffer.reset();
+	whiteTexture.reset();
+	for (std::shared_ptr<Texture2D>& slot : textureSlots) {
+		slot.reset();
+	}
+
+	shutdown();
+}
+
+bool RenderWindow::create(const WindowProps& props) {
+	if (!glfwInitialized) {
+		glfwSetErrorCallback(glfwErrorCallback);
+		if (!glfwInit()) {
+			std::cerr << "[gl2d] failed to initialize GLFW" << std::endl;
+			return false;
+		}
+
+		glfwInitialized = true;
+	}
+
+	glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+
+	nativeWindow = glfwCreateWindow(props.width, props.height, props.title.c_str(), nullptr, nullptr);
+	if (!nativeWindow) {
+		std::cerr << "[gl2d] failed to create GLFW window" << std::endl;
+
+		/* GLFW was initialized just above (or by an earlier window); don't leave it running when no
+		 * window is left to shut it down. */
+		if (windowCount == 0) {
+			glfwTerminate();
+			glfwInitialized = false;
+		}
+
+		return false;
+	}
+
+	++windowCount;
+
+	glfwMakeContextCurrent(nativeWindow);
+	currentContextWindow = this;
+
+	glfwGetFramebufferSize(nativeWindow, &framebufferWidth, &framebufferHeight);
+
+	if (!gladLoadGL((GLADloadfunc) glfwGetProcAddress)) {
+		std::cerr << "[gl2d] failed to load OpenGL functions" << std::endl;
+		shutdown();
+		return false;
+	}
+
+	glfwSetWindowUserPointer(nativeWindow, this);
+	glfwSetFramebufferSizeCallback(nativeWindow, framebufferSizeCallback);
+	glfwSetWindowCloseCallback(nativeWindow, windowCloseCallback);
+	glfwSetWindowFocusCallback(nativeWindow, windowFocusCallback);
+	glfwSetKeyCallback(nativeWindow, keyCallback);
+	glfwSetCharCallback(nativeWindow, charCallback);
+	glfwSetMouseButtonCallback(nativeWindow, mouseButtonCallback);
+	glfwSetCursorPosCallback(nativeWindow, cursorPosCallback);
+	glfwSetScrollCallback(nativeWindow, scrollCallback);
+	glfwSetCursorEnterCallback(nativeWindow, cursorEnterCallback);
+
+	setVSync(vSync);
+
+	return true;
+}
+
+bool RenderWindow::isValid() const {
+	return nativeWindow != nullptr && shader != nullptr;
+}
+
+void RenderWindow::shutdown() {
+	if (nativeWindow) {
+		glfwDestroyWindow(nativeWindow);
+		nativeWindow = nullptr;
+
+		if (currentContextWindow == this) {
+			currentContextWindow = nullptr;
+		}
+
+		--windowCount;
+		if (windowCount == 0) {
+			glfwTerminate();
+			glfwInitialized = false;
+		}
+	}
+}
+
+void RenderWindow::makeContextCurrent() const {
+	if (!nativeWindow || currentContextWindow == this) {
+		return;
+	}
+
+	glfwMakeContextCurrent(nativeWindow);
+	currentContextWindow = this;
+}
+
+BufferLayout RenderWindow::vertex2DLayout() {
+	BufferLayout layout = {
+		{ ShaderDataType::Float3, "a_Position" },
+		{ ShaderDataType::UByte4, "a_Color", true },
+		{ ShaderDataType::Float2, "a_TexCoord" },
+		{ ShaderDataType::Float, "a_TexIndex" },
+	};
+
+	/* The layout above and Vertex2D describe the same bytes twice: the CPU writes at
+	 * sizeof(Vertex2D) intervals, the GPU reads at layout.getStride(). The static_asserts next to
+	 * Vertex2D pin its offsets; this one catches a layout entry edited without the struct. */
+	assert(layout.getStride() == sizeof(Vertex2D));
+
+	return layout;
+}
+
+bool RenderWindow::initRenderer() {
+	shader = std::make_shared<Shader>(QUAD_VERTEX_SOURCE, QUAD_FRAGMENT_SOURCE);
+	if (!shader->isValid()) {
+		std::cerr << "[gl2d] failed to build the shared shader; the window will not render"
+				<< std::endl;
+		shader.reset();
+		return false;
+	}
+
+	BufferLayout vertexLayout = vertex2DLayout();
+
+	quadVertexArray = std::make_shared<VertexArray>();
+	quadVertexBuffer = std::make_shared<VertexBuffer>(static_cast<uint32_t>(maxVertices * sizeof(Vertex2D)));
+	quadVertexBuffer->setLayout(vertexLayout);
+	quadVertexArray->addVertexBuffer(quadVertexBuffer);
+	quadVertexBufferBase.resize(maxVertices);
+
+	std::vector<uint32_t> quadIndices(maxIndices);
+	uint32_t offset = 0;
+	for (uint32_t i = 0; i < maxIndices; i += 6) {
+		quadIndices[i + 0] = offset + 0;
+		quadIndices[i + 1] = offset + 1;
+		quadIndices[i + 2] = offset + 2;
+		quadIndices[i + 3] = offset + 2;
+		quadIndices[i + 4] = offset + 3;
+		quadIndices[i + 5] = offset + 0;
+		offset += 4;
+	}
+	std::shared_ptr<IndexBuffer> quadIndexBuffer = std::make_shared<IndexBuffer>(quadIndices.data(),
+			maxIndices);
+	quadVertexArray->setIndexBuffer(quadIndexBuffer);
+
+	/* Shares quadIndexBuffer -- a GL buffer can be bound as the element array of more than one VAO,
+	 * and the four indices needed for one quad are the first four of any maxQuads-sized index buffer
+	 * -- so drawQuadImmediate doesn't force-flush and reuse the full-sized batch buffer for 4 vertices. */
+	immediateQuadVertexArray = std::make_shared<VertexArray>();
+	immediateQuadVertexBuffer = std::make_shared<VertexBuffer>(static_cast<uint32_t>(4 * sizeof(Vertex2D)));
+	immediateQuadVertexBuffer->setLayout(vertexLayout);
+	immediateQuadVertexArray->addVertexBuffer(immediateQuadVertexBuffer);
+	immediateQuadVertexArray->setIndexBuffer(quadIndexBuffer);
+
+	circleVertexArray = std::make_shared<VertexArray>();
+	circleVertexBuffer = std::make_shared<VertexBuffer>(
+			static_cast<uint32_t>((MAX_CIRCLE_POINTS + 2) * sizeof(Vertex2D)));
+	circleVertexBuffer->setLayout(vertexLayout);
+	circleVertexArray->addVertexBuffer(circleVertexBuffer);
+	circleVertices.reserve(MAX_CIRCLE_POINTS + 2);
+
+	whiteTexture = std::make_shared<Texture2D>(1, 1);
+	uint32_t whitePixel = 0xffffffff;
+	whiteTexture->setData(&whitePixel, sizeof(uint32_t));
+	textureSlots[0] = whiteTexture;
+
+	int samplers[MAX_TEXTURE_SLOTS];
+	for (uint32_t i = 0; i < MAX_TEXTURE_SLOTS; ++i) {
+		samplers[i] = static_cast<int>(i);
+	}
+	shader->setIntArray("u_Textures", samplers, MAX_TEXTURE_SLOTS);
+
+	/* Left enabled at all times; BlendMode::NONE emulates "no blending" through its factors (source
+	 * replaces destination outright) rather than disabling GL_BLEND, matching SFML. */
+	glEnable(GL_BLEND);
+	applyBlendMode(BlendMode::ALPHA);
+
+	return true;
+}
+
+bool RenderWindow::shouldClose() const {
+	if (!nativeWindow) {
+		return true;
+	}
+
+	return glfwWindowShouldClose(nativeWindow) != 0;
+}
+
+void RenderWindow::close() {
+	if (!nativeWindow) {
+		return;
+	}
+
+	glfwSetWindowShouldClose(nativeWindow, GLFW_TRUE);
+}
+
+void RenderWindow::setVSync(bool enabled) {
+	vSync = enabled;
+
+	if (!nativeWindow) {
+		return;
+	}
+
+	/* glfwSwapInterval applies to the current context. */
+	makeContextCurrent();
+	glfwSwapInterval(enabled ? 1 : 0);
+}
+
+bool RenderWindow::isVSync() const {
+	return vSync;
+}
+
+void RenderWindow::setFramerateLimit(uint32_t limit) {
+	framerateLimit = limit;
+}
+
+uint32_t RenderWindow::getFramerateLimit() const {
+	return framerateLimit;
+}
+
+int RenderWindow::getWidth() const {
+	return framebufferWidth;
+}
+
+int RenderWindow::getHeight() const {
+	return framebufferHeight;
+}
+
+GLFWwindow* RenderWindow::getNativeWindow() const {
+	return nativeWindow;
+}
+
+void RenderWindow::setView(const View& newView) {
+	if (isValid()) {
+		makeContextCurrent();
+
+		/* Flushed before currentView changes: those quads were submitted under the previous view, and
+		 * flushQuadBatch uploads whichever view is current when it runs. */
+		flushQuadBatch();
+	}
+
+	currentView = newView;
+}
+
+void RenderWindow::setView(RenderTexture& target, const View& newView) {
+	if (isValid()) {
+		makeContextCurrent();
+
+		/* Same reasoning as setView(const View&): lock in the old view for whatever is already
+		 * batched for target before changing it. */
+		flushQuadBatch();
+	}
+
+	target.view = newView;
+}
+
+const View& RenderWindow::getView() const {
+	return currentView;
+}
+
+const View& RenderWindow::getDefaultView() const {
+	return defaultView;
+}
+
+Vec2 RenderWindow::mapPixelToCoords(const Vec2& pixel) const {
+	return mapPixelToCoords(pixel, currentView);
+}
+
+Vec2 RenderWindow::mapPixelToCoords(const Vec2& pixel, const View& view) const {
+	int width = getWidth();
+	int height = getHeight();
+	if (width <= 0 || height <= 0) {
+		return Vec2();
+	}
+
+	/* Pixel space (top-left origin, Y down) to normalized device coordinates (centre origin, Y up),
+	 * then back through the view. */
+	Vec2 viewportPosition;
+	Vec2 viewportSize;
+	resolveViewportPixels(view, width, height, viewportPosition, viewportSize);
+	if (viewportSize.x == 0.0f || viewportSize.y == 0.0f) {
+		return Vec2();
+	}
+
+	Vec4 normalized(
+			-1.0f + 2.0f * (pixel.x - viewportPosition.x) / viewportSize.x,
+			1.0f - 2.0f * (pixel.y - viewportPosition.y) / viewportSize.y,
+			0.0f, 1.0f);
+
+	Vec4 world = view.getInverseViewProjectionMatrix() * normalized;
+	return Vec2(world.x, world.y);
+}
+
+Vec2 RenderWindow::mapCoordsToPixel(const Vec2& point) const {
+	return mapCoordsToPixel(point, currentView);
+}
+
+Vec2 RenderWindow::mapCoordsToPixel(const Vec2& point, const View& view) const {
+	Vec4 clip = view.getViewProjectionMatrix() * Vec4(Vec3(point, 0.0f), 1.0f);
+
+	Vec2 viewportPosition;
+	Vec2 viewportSize;
+	resolveViewportPixels(view, getWidth(), getHeight(), viewportPosition, viewportSize);
+
+	return Vec2(
+			viewportPosition.x + (clip.x + 1.0f) * 0.5f * viewportSize.x,
+			viewportPosition.y + (1.0f - clip.y) * 0.5f * viewportSize.y);
+}
+
+void RenderWindow::clear(const Color& color) {
+	if (!isValid()) {
+		return;
+	}
+
+	makeContextCurrent();
+	bindRenderTarget(0, getWidth(), getHeight(), &currentView);
+
+	Vec4 clearColor = color.toVec4();
+	glClearColor(clearColor.x, clearColor.y, clearColor.z, clearColor.w);
+	glClear(GL_COLOR_BUFFER_BIT);
+
+	startQuadBatch();
+}
+
+void RenderWindow::clear(RenderTexture& target, const Color& color) {
+	if (!isValid() || !target.isValid()) {
+		return;
+	}
+
+	makeContextCurrent();
+	bindRenderTarget(target.getRendererId(), static_cast<int>(target.getWidth()),
+			static_cast<int>(target.getHeight()), &target.view);
+
+	Vec4 clearColor = color.toVec4();
+	glClearColor(clearColor.x, clearColor.y, clearColor.z, clearColor.w);
+	glClear(GL_COLOR_BUFFER_BIT);
+
+	startQuadBatch();
+}
+
+void RenderWindow::draw(const Drawable& drawable, const RenderStates& states) {
+	if (!isValid()) {
+		return;
+	}
+
+	drawable.draw(*this, states);
+}
+
+void RenderWindow::display() {
+	if (!isValid()) {
+		return;
+	}
+
+	makeContextCurrent();
+
+	/* Flushes whatever was pending (into whichever target was actually active) and rebinds the
+	 * window's own framebuffer, so display() presents correctly even if the caller forgot
+	 * display(target) for a RenderTexture left active earlier in the frame. */
+	bindRenderTarget(0, getWidth(), getHeight(), &currentView);
+
+	glfwSwapBuffers(nativeWindow);
+
+	if (framerateLimit > 0) {
+		/* lastFrameTime was left at the end of the previous display() call (or 0.0 on the very first
+		 * one, which makes remaining negative below and simply skips sleeping for that frame). */
+		double frameDuration = 1.0 / static_cast<double>(framerateLimit);
+		double remaining = frameDuration - (glfwGetTime() - lastFrameTime);
+		if (remaining > 0.0) {
+			std::this_thread::sleep_for(std::chrono::duration<double>(remaining));
+		}
+	}
+
+	lastFrameTime = glfwGetTime();
+}
+
+void RenderWindow::display(RenderTexture& target) {
+	if (!isValid() || !target.isValid()) {
+		return;
+	}
+
+	makeContextCurrent();
+
+	/* flushQuadBatch always flushes into whichever framebuffer is currently bound, whatever target
+	 * says: without this check, display(target) on a target that isn't the active render target
+	 * would silently push the pending batch into some other target instead. */
+	assert(activeRenderView == &target.view
+			&& "display(target) called on a target that is not the active render target");
+
+	flushQuadBatch();
+}
+
+std::optional<Event> RenderWindow::pollEvent() {
+	if (!isValid()) {
+		return std::nullopt;
+	}
+
+	/* glfwPollEvents dispatches every GLFW window's callbacks in the process, not just this one, so
+	 * it only needs running once per empty queue rather than once per pollEvent call: an app with
+	 * several windows draining one queue after another wouldn't otherwise get a consistent snapshot
+	 * of events across all of them for the frame. */
+	if (eventQueue.empty()) {
+		glfwPollEvents();
+	}
+
+	if (eventQueue.empty()) {
+		return std::nullopt;
+	}
+
+	Event event = eventQueue.front();
+	eventQueue.pop();
+	return event;
+}
+
+void RenderWindow::bindDefaultShader() {
+	/* setMat4 binds the shader itself (see the note on Shader's setters in Shader.hpp), so an
+	 * explicit bind() here would just be a redundant glUseProgram. */
+	shader->setMat4("u_ViewProjection", activeRenderView->getViewProjectionMatrix());
+}
+
+void RenderWindow::bindCustomShaderForImmediateDraw(const std::shared_ptr<Shader>& customShader,
+		const std::shared_ptr<Texture2D>& texture) {
+	const std::shared_ptr<Texture2D>& boundTexture = (texture && texture->isValid()) ? texture : whiteTexture;
+	boundTexture->bind(0);
+
+	customShader->bind();
+	customShader->setMat4("u_ViewProjection", activeRenderView->getViewProjectionMatrix());
+	customShader->setInt("u_Texture", 0);
+}
+
+void RenderWindow::bindRenderTarget(uint32_t framebufferId, int width, int height, const View* view) {
+	/* Flushes into whatever framebuffer/view were active before the switch -- must run before the
+	 * rebind below, otherwise pending quads meant for the old target would be drawn into the new
+	 * one once flushed. */
+	flushQuadBatch();
+
+	glBindFramebuffer(GL_FRAMEBUFFER, framebufferId);
+
+	Vec2 viewportPosition;
+	Vec2 viewportSize;
+	resolveViewportPixels(*view, width, height, viewportPosition, viewportSize);
+
+	/* `resolveViewportPixels` returns a top-left-origin, Y-down position (gl2d convention), but
+	 * `glViewport` takes a bottom-left-origin position -- flip Y to convert between the two. */
+	glViewport(static_cast<int>(viewportPosition.x),
+			height - static_cast<int>(viewportPosition.y + viewportSize.y),
+			static_cast<int>(viewportSize.x),
+			static_cast<int>(viewportSize.y));
+	activeRenderView = view;
+}
+
+void RenderWindow::applyBlendMode(const BlendMode& blendMode) {
+	glBlendFuncSeparate(
+			toGlBlendFactor(blendMode.colorSrcFactor), toGlBlendFactor(blendMode.colorDstFactor),
+			toGlBlendFactor(blendMode.alphaSrcFactor), toGlBlendFactor(blendMode.alphaDstFactor));
+	glBlendEquationSeparate(
+			toGlBlendEquation(blendMode.colorEquation), toGlBlendEquation(blendMode.alphaEquation));
+}
+
+void RenderWindow::startQuadBatch() {
+	quadVertexCount = 0;
+	quadIndexCount = 0;
+
+	/* Slot 0 keeps the white texture; the others are released so a finished batch stops keeping user
+	 * textures alive until some later batch happens to overwrite its slot. */
+	for (uint32_t i = 1; i < MAX_TEXTURE_SLOTS; ++i) {
+		textureSlots[i].reset();
+	}
+	textureSlotIndex = 1;
+}
+
+void RenderWindow::flushQuadBatch() {
+	if (quadIndexCount == 0) {
+		return;
+	}
+
+	/* Bound here rather than assumed from clear(): drawing into a window without clearing it first,
+	 * or after user code bound a program of its own, would otherwise draw with whatever program is
+	 * current and a u_ViewProjection still at its zero-initialized value -- every vertex collapses to
+	 * w = 0 and nothing rasterizes, silently. */
+	bindDefaultShader();
+	applyBlendMode(currentBatchBlendMode);
+
+	uint32_t dataSize = static_cast<uint32_t>(quadVertexCount * sizeof(Vertex2D));
+	quadVertexBuffer->setData(quadVertexBufferBase.data(), dataSize);
+
+	for (uint32_t i = 0; i < textureSlotIndex; ++i) {
+		textureSlots[i]->bind(i);
+	}
+
+	quadVertexArray->bind();
+	glDrawElements(GL_TRIANGLES, static_cast<int>(quadIndexCount), GL_UNSIGNED_INT, nullptr);
+
+	startQuadBatch();
+}
+
+void RenderWindow::nextQuadBatchIfFull(const std::shared_ptr<Texture2D>& texture, const BlendMode& blendMode) {
+	/* Only a texture that isn't bound in this batch yet needs a free slot: an untextured quad, or
+	 * one reusing a texture already present, fits even when every slot is taken. An empty batch
+	 * (quadIndexCount == 0) never counts as a blend mode mismatch: it has no established blend mode
+	 * of its own yet, it is about to adopt the incoming one below. */
+	bool needsNewSlot = texture && texture->isValid() && findTextureSlot(*texture) < 0;
+	bool blendModeChanged = quadIndexCount > 0 && blendMode != currentBatchBlendMode;
+
+	if (quadIndexCount >= maxIndices || (needsNewSlot && textureSlotIndex >= MAX_TEXTURE_SLOTS)
+			|| blendModeChanged) {
+		flushQuadBatch();
+	}
+
+	if (quadIndexCount == 0) {
+		currentBatchBlendMode = blendMode;
+	}
+}
+
+int RenderWindow::findTextureSlot(const Texture2D& texture) const {
+	for (uint32_t i = 1; i < textureSlotIndex; ++i) {
+		if (*textureSlots[i] == texture) {
+			return static_cast<int>(i);
+		}
+	}
+
+	return -1;
+}
+
+float RenderWindow::resolveTextureSlot(const std::shared_ptr<Texture2D>& texture) {
+	/* Slot 0 holds the 1x1 white texture. A texture that failed to load goes there too: binding its
+	 * id 0 would sample the incomplete default texture object, and each failed load would eat a slot
+	 * of its own. */
+	if (!texture || !texture->isValid()) {
+		return 0.0f;
+	}
+
+	int existingSlot = findTextureSlot(*texture);
+	if (existingSlot >= 0) {
+		return static_cast<float>(existingSlot);
+	}
+
+	/* Invariant held by the caller, not by this function: drawQuad always runs nextQuadBatchIfFull
+	 * with the same texture first, which flushes when a new texture would need a slot and none is
+	 * left. Any other caller must do the same, or overflow textureSlots. */
+	assert(textureSlotIndex < MAX_TEXTURE_SLOTS);
+
+	float index = static_cast<float>(textureSlotIndex);
+	textureSlots[textureSlotIndex] = texture;
+	++textureSlotIndex;
+	return index;
+}
+
+/**
+ * @brief Swaps a quad's Y texture coordinates if its texture stores pixels bottom-to-top.
+ *
+ * @param texture Texture the quad samples from; a null or invalid texture is left alone.
+ * @param texCoordMin Top-left texture coordinate, swapped in place with `texCoordMax`'s Y if flipped.
+ * @param texCoordMax Bottom-right texture coordinate, swapped in place with `texCoordMin`'s Y if flipped.
+ */
+static void applyPixelsFlippedTexCoords(const std::shared_ptr<Texture2D>& texture, Vec2& texCoordMin,
+		Vec2& texCoordMax) {
+	if (texture && texture->isValid() && texture->arePixelsFlipped()) {
+		std::swap(texCoordMin.y, texCoordMax.y);
+	}
+}
+
+void RenderWindow::buildQuadVertices(const Mat4& transform, const Vec2& size, const Color& color,
+		float textureIndex, const Vec2& texCoordMin, const Vec2& texCoordMax, Vertex2D* vertices) {
+	const Vec2 localCorners[4] = {
+		Vec2(0.0f, 0.0f),
+		Vec2(size.x, 0.0f),
+		Vec2(size.x, size.y),
+		Vec2(0.0f, size.y),
+	};
+	const Vec2 texCoords[4] = {
+		Vec2(texCoordMin.x, texCoordMin.y),
+		Vec2(texCoordMax.x, texCoordMin.y),
+		Vec2(texCoordMax.x, texCoordMax.y),
+		Vec2(texCoordMin.x, texCoordMax.y),
+	};
+
+	for (int i = 0; i < 4; ++i) {
+		vertices[i].position = transformPoint2D(transform, localCorners[i].x, localCorners[i].y);
+		writeVertexColor(vertices[i].color, color);
+		vertices[i].texCoord = texCoords[i];
+		vertices[i].texIndex = textureIndex;
+	}
+}
+
+void RenderWindow::drawQuadImmediate(const Mat4& transform, const Vec2& size, const Color& color,
+		const std::shared_ptr<Texture2D>& texture, const std::shared_ptr<Shader>& customShader,
+		const BlendMode& blendMode, const Vec2& texCoordMin, const Vec2& texCoordMax) {
+	/* Flushed first so pending default-shader quads still render under the previous draw order,
+	 * the same reasoning drawCircle uses to flush before its own immediate draw. */
+	flushQuadBatch();
+
+	Vec2 flippedTexCoordMin = texCoordMin;
+	Vec2 flippedTexCoordMax = texCoordMax;
+	applyPixelsFlippedTexCoords(texture, flippedTexCoordMin, flippedTexCoordMax);
+
+	/* Slot 0 is unused by a custom fragment stage, which samples u_Texture directly. */
+	Vertex2D vertices[4];
+	buildQuadVertices(transform, size, color, 0.0f, flippedTexCoordMin, flippedTexCoordMax, vertices);
+
+	immediateQuadVertexBuffer->setData(vertices, static_cast<uint32_t>(sizeof(vertices)));
+
+	bindCustomShaderForImmediateDraw(customShader, texture);
+	applyBlendMode(blendMode);
+
+	immediateQuadVertexArray->bind();
+	glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr);
+}
+
+void RenderWindow::drawQuad(const Mat4& transform, const Vec2& size, const Color& color,
+		const std::shared_ptr<Texture2D>& texture, const std::shared_ptr<Shader>& customShader,
+		const BlendMode& blendMode, const Vec2& texCoordMin, const Vec2& texCoordMax) {
+	if (!isValid()) {
+		return;
+	}
+
+	makeContextCurrent();
+
+	if (customShader && customShader->isValid()) {
+		drawQuadImmediate(transform, size, color, texture, customShader, blendMode, texCoordMin,
+				texCoordMax);
+		return;
+	}
+
+	nextQuadBatchIfFull(texture, blendMode);
+
+	float textureIndex = resolveTextureSlot(texture);
+
+	Vec2 flippedTexCoordMin = texCoordMin;
+	Vec2 flippedTexCoordMax = texCoordMax;
+	applyPixelsFlippedTexCoords(texture, flippedTexCoordMin, flippedTexCoordMax);
+
+	buildQuadVertices(transform, size, color, textureIndex, flippedTexCoordMin, flippedTexCoordMax,
+			&quadVertexBufferBase[quadVertexCount]);
+
+	quadVertexCount += 4;
+	quadIndexCount += 6;
+}
+
+void RenderWindow::drawCircle(const Mat4& transform, float radius, uint32_t pointCount, const Color& color,
+		const std::shared_ptr<Shader>& customShader, const BlendMode& blendMode) {
+	if (!isValid()) {
+		return;
+	}
+
+	makeContextCurrent();
+
+	uint32_t clampedPointCount = std::min(pointCount, MAX_CIRCLE_POINTS);
+	if (clampedPointCount < 3) {
+		return;
+	}
+
+	/* Drawn immediately (not batched with quads) so that draw order is preserved when a circle is
+	 * submitted in between two quads. */
+	flushQuadBatch();
+
+	Vec2 center(radius, radius);
+
+	/* Reused, not rebuilt: its capacity was reserved once in initRenderer. */
+	circleVertices.clear();
+
+	Vertex2D centerVertex;
+	centerVertex.position = transformPoint2D(transform, center.x, center.y);
+	writeVertexColor(centerVertex.color, color);
+	centerVertex.texCoord = Vec2(0.5f, 0.5f);
+	centerVertex.texIndex = 0.0f;
+	circleVertices.push_back(centerVertex);
+
+	for (uint32_t i = 0; i <= clampedPointCount; ++i) {
+		float angle = (static_cast<float>(i % clampedPointCount) / static_cast<float>(clampedPointCount))
+				* 2.0f * PI;
+		Vec2 localPoint = center + Vec2(std::cos(angle), std::sin(angle)) * radius;
+
+		Vertex2D rimVertex;
+		rimVertex.position = transformPoint2D(transform, localPoint.x, localPoint.y);
+		writeVertexColor(rimVertex.color, color);
+		rimVertex.texCoord = Vec2(0.5f, 0.5f);
+		rimVertex.texIndex = 0.0f;
+		circleVertices.push_back(rimVertex);
+	}
+
+	circleVertexBuffer->setData(circleVertices.data(),
+			static_cast<uint32_t>(circleVertices.size() * sizeof(Vertex2D)));
+	circleVertexArray->bind();
+
+	if (customShader && customShader->isValid()) {
+		bindCustomShaderForImmediateDraw(customShader, nullptr);
+	} else {
+		bindDefaultShader();
+		whiteTexture->bind(0);
+	}
+	applyBlendMode(blendMode);
+
+	glDrawArrays(GL_TRIANGLE_FAN, 0, static_cast<int>(circleVertices.size()));
+}
+
+void RenderWindow::ensurePrimitiveCapacity(uint32_t vertexCount) {
+	if (vertexCount <= primitiveVertexCapacity) {
+		return;
+	}
+
+	/* Geometric growth amortizes the cost across calls: a PrimitiveArray that grows by a vertex or
+	 * two per frame (a trail, a lengthening curve -- exactly this class's use case) would otherwise
+	 * destroy and recreate its VAO/VBO every single frame. */
+	uint32_t newCapacity = std::max(vertexCount, primitiveVertexCapacity * 2);
+
+	primitiveVertexArray = std::make_shared<VertexArray>();
+	primitiveVertexBuffer = std::make_shared<VertexBuffer>(
+			static_cast<uint32_t>(newCapacity * sizeof(Vertex2D)));
+	primitiveVertexBuffer->setLayout(vertex2DLayout());
+	primitiveVertexArray->addVertexBuffer(primitiveVertexBuffer);
+	primitiveVertexCapacity = newCapacity;
+}
+
+void RenderWindow::drawPrimitives(const Mat4& transform, const Vertex* vertices, std::size_t count,
+		PrimitiveType type, const std::shared_ptr<Shader>& customShader, const BlendMode& blendMode) {
+	if (!isValid() || count == 0) {
+		return;
+	}
+
+	makeContextCurrent();
+
+	/* Drawn immediately (not batched with quads), for the same reason as drawCircle: preserves
+	 * draw order when this is submitted in between two quads. */
+	flushQuadBatch();
+
+	ensurePrimitiveCapacity(static_cast<uint32_t>(count));
+
+	primitiveVerticesBase.resize(count);
+	for (std::size_t i = 0; i < count; ++i) {
+		Vertex2D& vertex = primitiveVerticesBase[i];
+		vertex.position = transformPoint2D(transform, vertices[i].position.x, vertices[i].position.y);
+		writeVertexColor(vertex.color, vertices[i].color);
+		vertex.texCoord = Vec2(0.0f, 0.0f);
+		vertex.texIndex = 0.0f;
+	}
+
+	primitiveVertexBuffer->setData(primitiveVerticesBase.data(),
+			static_cast<uint32_t>(count * sizeof(Vertex2D)));
+	primitiveVertexArray->bind();
+
+	if (customShader && customShader->isValid()) {
+		bindCustomShaderForImmediateDraw(customShader, nullptr);
+	} else {
+		bindDefaultShader();
+		whiteTexture->bind(0);
+	}
+	applyBlendMode(blendMode);
+
+	glDrawArrays(toGlPrimitiveType(type), 0, static_cast<int>(count));
+}
+
+const char* RenderWindow::getDefaultVertexSource() {
+	return QUAD_VERTEX_SOURCE;
+}
+
+} /* namespace gl2d */
