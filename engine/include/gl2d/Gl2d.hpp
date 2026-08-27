@@ -1,6 +1,7 @@
 #ifndef GL2D_HPP_
 #define GL2D_HPP_
 
+#include "gl2d/AnimatedSprite.hpp"
 #include "gl2d/BlendMode.hpp"
 #include "gl2d/CircleShape.hpp"
 #include "gl2d/Clock.hpp"
@@ -24,6 +25,7 @@
 #include "gl2d/Shader.hpp"
 #include "gl2d/ShaderEffect.hpp"
 #include "gl2d/Sprite.hpp"
+#include "gl2d/SpriteSheet.hpp"
 #include "gl2d/Text.hpp"
 #include "gl2d/Texture.hpp"
 #include "gl2d/Time.hpp"

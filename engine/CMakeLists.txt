@@ -1,4 +1,5 @@
 add_library(engine STATIC
+    src/AnimatedSprite.cpp
     src/Buffer.cpp
     src/CircleShape.cpp
     src/Clock.cpp
@@ -16,6 +17,7 @@ add_library(engine STATIC
     src/Shader.cpp
     src/ShaderEffect.cpp
     src/Sprite.cpp
+    src/SpriteSheet.cpp
     src/Text.cpp
     src/Texture.cpp
     src/Transformable.cpp

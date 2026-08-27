@@ -78,6 +78,48 @@ public:
 	}
 
 	/**
+	 * @brief Adds two time intervals.
+	 *
+	 * @param other Interval to add.
+	 * @return The sum, exact to the microsecond.
+	 */
+	constexpr Time operator+(const Time& other) const {
+		return Time(microsecondsValue + other.microsecondsValue);
+	}
+
+	/**
+	 * @brief Subtracts two time intervals.
+	 *
+	 * @param other Interval to subtract.
+	 * @return The difference, exact to the microsecond; negative if `other` is longer than this.
+	 */
+	constexpr Time operator-(const Time& other) const {
+		return Time(microsecondsValue - other.microsecondsValue);
+	}
+
+	/**
+	 * @brief Adds another interval to this one in place.
+	 *
+	 * @param other Interval to add.
+	 * @return A reference to this interval, for chaining.
+	 */
+	constexpr Time& operator+=(const Time& other) {
+		microsecondsValue += other.microsecondsValue;
+		return *this;
+	}
+
+	/**
+	 * @brief Subtracts another interval from this one in place.
+	 *
+	 * @param other Interval to subtract.
+	 * @return A reference to this interval, for chaining.
+	 */
+	constexpr Time& operator-=(const Time& other) {
+		microsecondsValue -= other.microsecondsValue;
+		return *this;
+	}
+
+	/**
 	 * @brief Tells whether this interval is the same length as another.
 	 *
 	 * @param other Interval to compare against.
