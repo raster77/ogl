@@ -8,6 +8,7 @@
 #include "gl2d/Event.hpp"
 #include "gl2d/Math.hpp"
 #include "gl2d/PrimitiveArray.hpp"
+#include "gl2d/Rect.hpp"
 #include "gl2d/RenderStates.hpp"
 #include "gl2d/RenderTexture.hpp"
 #include "gl2d/Shader.hpp"
@@ -271,6 +272,45 @@ public:
 	Vec2 mapCoordsToPixel(const Vec2& point, const View& view) const;
 
 	/**
+	 * @brief Restricts drawing to a rectangular region of the active render target, discarding
+	 * fragments outside it.
+	 *
+	 * Flushes any pending batched geometry first, so already-submitted draws keep clipping against
+	 * whatever was active before (no scissor, or a previous rectangle) -- the same reasoning `setView`
+	 * follows, since a scissor change must not retroactively affect quads already queued in the batch.
+	 *
+	 * The rectangle stays active across a render target switch (e.g. `clear(RenderTexture&, ...)`
+	 * then back to the window): it is reinterpreted against whichever target is active at the next
+	 * `clear`/`display`, using that target's own height for the top-left-to-bottom-left flip
+	 * `glScissor` needs -- the same flip `bindRenderTarget` applies to the viewport.
+	 *
+	 * The scissor test also clips `clear()`, not just drawing -- OpenGL applies it to any fragment
+	 * write, including a clear -- so a rectangle smaller than the target leaves everything outside it
+	 * with whatever was there before the clear.
+	 *
+	 * @param rect Rectangle to clip to, in framebuffer pixels with `(0, 0)` at the top-left corner of
+	 * the active render target -- the same convention `mapPixelToCoords`/`mapCoordsToPixel` use.
+	 * Unlike `IntRect`'s other use (`Sprite::setTextureRect`), a negative `width`/`height` has no
+	 * meaning here and is clamped to 0, with a message logged to `std::cerr`.
+	 */
+	void setScissor(const IntRect& rect);
+
+	/**
+	 * @brief Disables the scissor test, so drawing is no longer clipped to a rectangle.
+	 *
+	 * Flushes any pending batched geometry first, same as `setScissor`.
+	 */
+	void resetScissor();
+
+	/**
+	 * @brief Gets the currently active scissor rectangle, if any.
+	 *
+	 * @return The rectangle passed to the last `setScissor` call, or an empty optional if the scissor
+	 * test is currently disabled (the default, or after `resetScissor`).
+	 */
+	std::optional<IntRect> getScissor() const;
+
+	/**
 	 * @brief Clears the window and starts a new frame's batch.
 	 *
 	 * Drawing without clearing first is valid -- each draw path binds what it needs -- but leaves the
@@ -320,6 +360,27 @@ public:
 	 * @param target Render texture to flush.
 	 */
 	void display(RenderTexture& target);
+
+	/**
+	 * @brief Redirects subsequent draws into a `RenderTexture` without clearing it.
+	 *
+	 * Same target switch `clear(RenderTexture&, const Color&)` performs -- flushing whatever was
+	 * pending under the previous target first -- minus the `glClear`. What a full-screen pass that
+	 * overwrites every texel of its destination (`BlendMode::NONE`) needs, and what `clear` cannot
+	 * express: `PostProcessChain` uses this between passes instead of `clear` for exactly that reason.
+	 *
+	 * @param target Render texture subsequent draws go into, until the next target switch.
+	 */
+	void setRenderTarget(RenderTexture& target);
+
+	/**
+	 * @brief Redirects subsequent draws back into the window's own framebuffer, without clearing it.
+	 *
+	 * The counterpart of `setRenderTarget(RenderTexture&)`, and the only way back to the window that
+	 * preserves what was already drawn into it this frame -- e.g. `PostProcessChain::display`'s final
+	 * blit, which must not erase an overlay drawn before the chain ran.
+	 */
+	void setRenderTarget();
 
 	/**
 	 * @brief Pops the next pending window/input event, if any, in the style of SFML 3's
@@ -643,6 +704,18 @@ private:
 	void bindRenderTarget(uint32_t framebufferId, int width, int height, const View* view);
 
 	/**
+	 * @brief Applies `scissorRect` to `GL_SCISSOR_TEST`/`glScissor`, or disables the test if it is
+	 * empty.
+	 *
+	 * `scissorRect` is stored in the same top-left-origin, Y-down pixel convention as
+	 * `mapPixelToCoords`/`mapCoordsToPixel`, while `glScissor` takes a bottom-left-origin rectangle --
+	 * this flips Y using `activeRenderTargetHeight`. Called by `setScissor`/`resetScissor`, and again
+	 * by `bindRenderTarget` on every render target switch, since the flip depends on whichever target
+	 * is active when it runs.
+	 */
+	void applyScissor();
+
+	/**
 	 * @brief Binds the shared default shader and refreshes its `u_ViewProjection` uniform.
 	 *
 	 * Called by every draw path that uses the default shader, right before it issues its draw call,
@@ -778,6 +851,16 @@ private:
 	 * rather than a copy so that a view mutation (always flushed first, see setView) is picked up
 	 * without needing to separately resync this field. */
 	const View* activeRenderView;
+
+	/* Height (in pixels/texels) of whichever target bindRenderTarget last bound -- what applyScissor
+	 * flips scissorRect's Y against, since that flip depends on whichever target is currently active.
+	 * Defaults to 0 for a window that failed to create; the constructor sets it to the real framebuffer
+	 * height on success, so a setScissor() before the first clear()/display() still flips correctly. */
+	int activeRenderTargetHeight = 0;
+
+	/* Rectangle passed to setScissor, in top-left-origin, Y-down pixels of the active render target;
+	 * empty while the scissor test is disabled (the default, or after resetScissor). */
+	std::optional<IntRect> scissorRect;
 
 	/* Filled by the GLFW callbacks registered in create(), drained by pollEvent(). */
 	std::queue<Event> eventQueue;

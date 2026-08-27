@@ -8,11 +8,13 @@ add_library(engine STATIC
     src/Keyboard.cpp
     src/Math.cpp
     src/Mouse.cpp
+    src/PostProcessChain.cpp
     src/PrimitiveArray.cpp
     src/RectangleShape.cpp
     src/RenderTexture.cpp
     src/RenderWindow.cpp
     src/Shader.cpp
+    src/ShaderEffect.cpp
     src/Sprite.cpp
     src/Text.cpp
     src/Texture.cpp

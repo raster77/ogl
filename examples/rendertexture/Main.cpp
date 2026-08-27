@@ -10,6 +10,9 @@
  * unprocessed thumbnail in the corner, like a minimap. The same RenderTexture backs both --
  * only the RenderTexture is scene-sized, which is why it is created before the resolution is
  * known and used to size the full-screen sprite instead of the other way around.
+ *
+ * This hand-rolls exactly one post-process pass. Chaining several (blur, bloom, color grading, ...)
+ * is what gl2d::PostProcessChain is for -- see examples/postprocess and post-processing.md.
  */
 static const char* POST_PROCESS_FRAGMENT_SOURCE = R"(
 #version 330 core

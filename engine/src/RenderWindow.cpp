@@ -491,6 +491,11 @@ RenderWindow::RenderWindow(const WindowProps& props) :
 
 	defaultView = viewForSize(getWidth(), getHeight());
 	currentView = defaultView;
+
+	/* Matches what bindRenderTarget would set for the window on its first real call: applyScissor
+	 * flips Y against this immediately if setScissor is called before the first clear()/display(),
+	 * rather than against the 0 it would otherwise start at. */
+	activeRenderTargetHeight = getHeight();
 }
 
 RenderWindow::~RenderWindow() {
@@ -815,6 +820,60 @@ Vec2 RenderWindow::mapCoordsToPixel(const Vec2& point, const View& view) const {
 			viewportPosition.y + (1.0f - clip.y) * 0.5f * viewportSize.y);
 }
 
+void RenderWindow::setScissor(const IntRect& rect) {
+	if (isValid()) {
+		makeContextCurrent();
+
+		/* Flushed before scissorRect changes: those quads were submitted expecting the previous
+		 * rectangle (or no scissor at all), and flushQuadBatch draws with whatever is current when it
+		 * runs -- the same reasoning setView follows. */
+		flushQuadBatch();
+	}
+
+	/* Unlike IntRect's other use (Sprite::setTextureRect), a negative extent has no meaning here --
+	 * glScissor rejects it outright (GL_INVALID_VALUE) and leaves the previous scissor box in place,
+	 * which would misattribute the error to whatever glGetError() check happens to run next. Clamp
+	 * instead of passing it through. */
+	if (rect.width < 0 || rect.height < 0) {
+		std::cerr << "[gl2d] RenderWindow::setScissor: negative width/height (" << rect.width << ", "
+				<< rect.height << ") clamped to 0" << std::endl;
+	}
+	scissorRect = IntRect(rect.left, rect.top, std::max(rect.width, 0), std::max(rect.height, 0));
+
+	if (isValid()) {
+		applyScissor();
+	}
+}
+
+void RenderWindow::resetScissor() {
+	if (isValid()) {
+		makeContextCurrent();
+		flushQuadBatch();
+	}
+
+	scissorRect.reset();
+
+	if (isValid()) {
+		applyScissor();
+	}
+}
+
+std::optional<IntRect> RenderWindow::getScissor() const {
+	return scissorRect;
+}
+
+void RenderWindow::applyScissor() {
+	if (!scissorRect) {
+		glDisable(GL_SCISSOR_TEST);
+		return;
+	}
+
+	glEnable(GL_SCISSOR_TEST);
+	glScissor(scissorRect->left,
+			activeRenderTargetHeight - (scissorRect->top + scissorRect->height),
+			scissorRect->width, scissorRect->height);
+}
+
 void RenderWindow::clear(const Color& color) {
 	if (!isValid()) {
 		return;
@@ -894,7 +953,38 @@ void RenderWindow::display(RenderTexture& target) {
 	assert(activeRenderView == &target.view
 			&& "display(target) called on a target that is not the active render target");
 
+#ifndef NDEBUG
+	/* Defense in depth against the pointer check above: activeRenderView tracks which View
+	 * bindRenderTarget was last told to use, not which framebuffer is actually bound -- anything that
+	 * rebinds GL_FRAMEBUFFER behind bindRenderTarget's back (e.g. a RenderTexture constructed mid-frame,
+	 * see RenderTexture.cpp) would leave the pointer check passing while the real FBO binding has
+	 * drifted. */
+	int boundFramebuffer = 0;
+	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &boundFramebuffer);
+	assert(static_cast<uint32_t>(boundFramebuffer) == target.getRendererId()
+			&& "display(target) called while a different framebuffer is actually bound");
+#endif
+
 	flushQuadBatch();
+}
+
+void RenderWindow::setRenderTarget(RenderTexture& target) {
+	if (!isValid() || !target.isValid()) {
+		return;
+	}
+
+	makeContextCurrent();
+	bindRenderTarget(target.getRendererId(), static_cast<int>(target.getWidth()),
+			static_cast<int>(target.getHeight()), &target.view);
+}
+
+void RenderWindow::setRenderTarget() {
+	if (!isValid()) {
+		return;
+	}
+
+	makeContextCurrent();
+	bindRenderTarget(0, getWidth(), getHeight(), &currentView);
 }
 
 std::optional<Event> RenderWindow::pollEvent() {
@@ -954,6 +1044,11 @@ void RenderWindow::bindRenderTarget(uint32_t framebufferId, int width, int heigh
 			static_cast<int>(viewportSize.x),
 			static_cast<int>(viewportSize.y));
 	activeRenderView = view;
+
+	/* scissorRect's Y-flip depends on the active target's height, so it must be redone here whenever
+	 * the target changes -- e.g. window vs. a RenderTexture of a different size. */
+	activeRenderTargetHeight = height;
+	applyScissor();
 }
 
 void RenderWindow::applyBlendMode(const BlendMode& blendMode) {

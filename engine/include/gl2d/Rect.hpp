@@ -9,7 +9,8 @@ namespace gl2d {
  * @brief An axis-aligned pixel rectangle, in the style of SFML's `sf::IntRect`.
  *
  * Addresses a sub-region of a `Texture2D` in texel space -- e.g. `Sprite::setTextureRect` -- rather
- * than the normalized [0, 1] coordinates `RenderWindow::drawQuad` takes directly.
+ * than the normalized [0, 1] coordinates `RenderWindow::drawQuad` takes directly. Also used for
+ * `RenderWindow::setScissor`, in framebuffer pixel space instead of texel space.
  */
 class IntRect {
 public:

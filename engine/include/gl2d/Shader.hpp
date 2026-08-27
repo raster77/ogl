@@ -88,6 +88,14 @@ public:
 	void setFloat(const std::string& name, float value);
 
 	/**
+	 * @brief Sets a `vec2` uniform.
+	 *
+	 * @param name Uniform name, as declared in the GLSL source.
+	 * @param value Value to set.
+	 */
+	void setFloat2(const std::string& name, const Vec2& value);
+
+	/**
 	 * @brief Sets a `vec3` uniform.
 	 *
 	 * @param name Uniform name, as declared in the GLSL source.
@@ -110,6 +118,20 @@ public:
 	 * @param matrix Matrix to upload, in column-major order.
 	 */
 	void setMat4(const std::string& name, const Mat4& matrix);
+
+	/**
+	 * @brief Tells whether a uniform exists in this program, without logging anything.
+	 *
+	 * `getUniformLocation` (used by every `setXxx` above) logs a missing uniform on its first lookup,
+	 * which is the right default for a required uniform but would fire on every shader that simply
+	 * doesn't use an *optional* one (e.g. `ShaderEffect`'s `u_TexelSize`). This resolves the same way,
+	 * silently, and feeds the same cache -- so it also makes a later misspelled `setXxx` call on this
+	 * exact name silently do nothing, the trade-off for not logging here.
+	 *
+	 * @param name Uniform name, as declared in the GLSL source.
+	 * @return `true` if the uniform is declared and not optimized out.
+	 */
+	bool hasUniform(const std::string& name);
 
 private:
 	/**

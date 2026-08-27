@@ -19,6 +19,13 @@ RenderTexture::RenderTexture(uint32_t width, uint32_t height) :
 	 * loaded from a file. RenderWindow::drawQuad reads this to keep Sprite consistent either way. */
 	texture->setPixelsFlipped(true);
 
+	/* Restored below rather than hard-bound back to 0: a RenderTexture can be constructed mid-frame,
+	 * while some other target (the window, or another RenderTexture -- see PostProcessChain::addEffect)
+	 * is the one actually bound. Rebinding 0 unconditionally would silently redirect whatever draws
+	 * next into the window instead of that target. */
+	int previousFramebuffer = 0;
+	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFramebuffer);
+
 	glGenFramebuffers(1, &rendererId);
 	glBindFramebuffer(GL_FRAMEBUFFER, rendererId);
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
@@ -29,14 +36,14 @@ RenderTexture::RenderTexture(uint32_t width, uint32_t height) :
 
 	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
 		std::cerr << "[gl2d] render texture framebuffer incomplete" << std::endl;
-		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		glBindFramebuffer(GL_FRAMEBUFFER, static_cast<uint32_t>(previousFramebuffer));
 		glDeleteFramebuffers(1, &rendererId);
 		rendererId = 0;
 		texture.reset();
 		return;
 	}
 
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glBindFramebuffer(GL_FRAMEBUFFER, static_cast<uint32_t>(previousFramebuffer));
 
 	Vec2 size(static_cast<float>(width), static_cast<float>(height));
 	defaultView = View(size * 0.5f, size);

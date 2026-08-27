@@ -141,6 +141,11 @@ void Shader::setFloat(const std::string& name, float value) {
 	glUniform1f(getUniformLocation(name), value);
 }
 
+void Shader::setFloat2(const std::string& name, const Vec2& value) {
+	bind();
+	glUniform2f(getUniformLocation(name), value.x, value.y);
+}
+
 void Shader::setFloat3(const std::string& name, const Vec3& value) {
 	bind();
 	glUniform3f(getUniformLocation(name), value.x, value.y, value.z);
@@ -154,6 +159,17 @@ void Shader::setFloat4(const std::string& name, const Vec4& value) {
 void Shader::setMat4(const std::string& name, const Mat4& matrix) {
 	bind();
 	glUniformMatrix4fv(getUniformLocation(name), 1, GL_FALSE, matrix.getData());
+}
+
+bool Shader::hasUniform(const std::string& name) {
+	auto cachedLocation = uniformLocationCache.find(name);
+	if (cachedLocation != uniformLocationCache.end()) {
+		return cachedLocation->second != -1;
+	}
+
+	int location = glGetUniformLocation(rendererId, name.c_str());
+	uniformLocationCache[name] = location;
+	return location != -1;
 }
 
 } /* namespace gl2d */
