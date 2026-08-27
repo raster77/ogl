@@ -412,6 +412,12 @@ public:
 	 * The quad's local corners are `(0, 0)`, `(size.x, 0)`, `(size.x, size.y)`, `(0, size.y)`,
 	 * transformed by `transform` before being drawn.
 	 *
+	 * A quad whose transformed corners lie entirely outside the active view is dropped rather than
+	 * submitted: it would rasterize to nothing anyway, and dropping it leaves the draw order of
+	 * everything else untouched. That test is skipped when `customShader` is valid -- a user vertex
+	 * stage may move the geometry anywhere, so `transform` and `size` no longer bound what the draw
+	 * actually covers.
+	 *
 	 * @param transform Local-to-world transform, typically from `Transformable::getTransform`.
 	 * @param size Local width and height of the quad.
 	 * @param color Tint color, multiplied with the texture if one is given.
@@ -440,6 +446,10 @@ public:
 	 * The circle's local center is `(radius, radius)`, matching the top-left-anchored local
 	 * bounding box `RectangleShape` and `Sprite` use, before being transformed by `transform`.
 	 *
+	 * Like `drawQuad`, a circle whose local bounding square -- `(0, 0)` to `(2 * radius,
+	 * 2 * radius)` -- transforms entirely outside the active view is dropped rather than drawn, and
+	 * that test is likewise skipped when `customShader` is valid; see `drawQuad` for why.
+	 *
 	 * @param transform Local-to-world transform, typically from `Transformable::getTransform`.
 	 * @param radius Circle radius, in local units.
 	 * @param pointCount Number of points approximating the circle's outline, clamped to
@@ -463,6 +473,14 @@ public:
 	 * contract `drawQuad`/`drawCircle` follow. Unlike those, each vertex carries its own color
 	 * rather than one shared fill color.
 	 *
+	 * A primitive whose transformed vertices all land outside the active view is dropped rather
+	 * than drawn, as in `drawQuad`/`drawCircle`, and that test is skipped for a valid
+	 * `customShader` for the same reason. It happens later than theirs, though: a raw primitive's
+	 * bounds only exist once its vertices have been transformed, so the vertex work is paid either
+	 * way and only the upload and the draw call are saved. A caller that can name its own local
+	 * bounds cheaply should call `isVisible` before submitting instead and skip even that --
+	 * `ConvexShape` does, from bounds cached alongside its vertices.
+	 *
 	 * @param transform Local-to-world transform, typically from `Transformable::getTransform`.
 	 * @param vertices Vertices to draw, assembled according to `type`.
 	 * @param count Number of vertices; a no-op if zero.
@@ -478,6 +496,31 @@ public:
 	void drawPrimitives(const Mat4& transform, const Vertex* vertices, std::size_t count,
 			PrimitiveType type, const std::shared_ptr<Shader>& customShader = nullptr,
 			const BlendMode& blendMode = BlendMode::ALPHA);
+
+	/**
+	 * @brief Tells whether a shape could show through the active view, for a `Drawable` that would
+	 * rather not build geometry it is about to throw away.
+	 *
+	 * `drawQuad` and `drawCircle` already test this themselves, from the `size`/`radius` they are
+	 * handed, so a caller gains nothing by testing before those. This is for `drawPrimitives`,
+	 * whose bounds cannot be known before its vertices exist, and for any user `Drawable` whose
+	 * geometry is expensive enough to be worth skipping -- `ConvexShape` uses it exactly that way,
+	 * from bounds it caches alongside its vertices.
+	 *
+	 * Conservative in the safe direction: `true` only means the two bounding boxes overlap, not
+	 * that a single pixel lands on screen. `false` is definitive.
+	 *
+	 * The answer describes the view of whichever render target is *active*, so it is only
+	 * meaningful between the `clear()`/`setRenderTarget()` that selects that target and the draw it
+	 * guards. It is also blind to what a custom vertex shader might do with the geometry: a caller
+	 * passing one through `RenderStates` should skip this test, as the built-in shapes do.
+	 *
+	 * @param transform Local-to-world transform, typically from `Transformable::getTransform`.
+	 * @param localMin Local-space minimum corner of the shape's bounding box.
+	 * @param localMax Local-space maximum corner of the shape's bounding box.
+	 * @return `false` only if the transformed bounding box lies entirely outside the active view.
+	 */
+	bool isVisible(const Mat4& transform, const Vec2& localMin, const Vec2& localMax) const;
 
 	/**
 	 * @brief Gets the GLSL source of the vertex stage every quad and circle is drawn with by
@@ -536,20 +579,54 @@ private:
 	static BufferLayout vertex2DLayout();
 
 	/**
-	 * @brief Fills the four vertices of a transformed quad.
+	 * @brief Fills the four vertices of a quad from corners already in world space.
 	 *
 	 * Shared by the batched and the immediate quad paths, which must produce identical geometry.
+	 * Takes the corners rather than a transform so that `drawQuad` can hand the very same four
+	 * points to `isBoundsVisible` first -- see `transformQuadCorners` in `RenderWindow.cpp`.
 	 *
-	 * @param transform Local-to-world transform.
-	 * @param size Local width and height of the quad.
+	 * @param corners The quad's four transformed corners, in `transformQuadCorners`' order.
 	 * @param color Vertex color.
 	 * @param textureIndex Slot index written to each vertex's `texIndex`.
-	 * @param texCoordMin Texture coordinate at the `(0, 0)` local corner.
-	 * @param texCoordMax Texture coordinate at the `(size.x, size.y)` local corner.
+	 * @param texCoordMin Texture coordinate at the first corner.
+	 * @param texCoordMax Texture coordinate at the third corner.
 	 * @param vertices Destination for the four vertices.
 	 */
-	static void buildQuadVertices(const Mat4& transform, const Vec2& size, const Color& color,
-			float textureIndex, const Vec2& texCoordMin, const Vec2& texCoordMax, Vertex2D* vertices);
+	static void buildQuadVertices(const Vec3 (&corners)[4], const Color& color, float textureIndex,
+			const Vec2& texCoordMin, const Vec2& texCoordMax, Vertex2D* vertices);
+
+	/**
+	 * @brief Tells whether a shape's transformed bounding box can overlap the active view.
+	 *
+	 * Compares the axis-aligned box around `corners` with `cullBoundsMin`/`cullBoundsMax`, neither
+	 * of which is an exact silhouette: the shape's own box is looser than a rotated or scaled
+	 * shape's true footprint, and the cached view bounds are looser than a rotated view's actual
+	 * rectangle. Both are conservative outward, so this only ever rejects something provably
+	 * invisible, never something that might still show up. A box merely touching the bounds counts
+	 * as visible.
+	 *
+	 * @param corners The shape's four transformed bounding-box corners, as `transformQuadCorners`
+	 * produces them.
+	 * @return `false` if that box lies entirely outside the active view's cached bounds.
+	 */
+	bool isBoundsVisible(const Vec3 (&corners)[4]) const;
+
+	/**
+	 * @brief Tells whether a world-space axis-aligned box can overlap the active view's bounds.
+	 *
+	 * The single comparison every cull path ends in -- `isBoundsVisible` reduces four corners to
+	 * this, `drawPrimitives` arrives with the box it accumulated while transforming its vertices.
+	 * A box merely touching the bounds counts as visible, which is not a detail:
+	 * `PostProcessChain`'s final blit is exactly flush with the window's default view, so a strict
+	 * comparison here would cull away every post-processed frame.
+	 *
+	 * @param minX Left edge of the box, in world coordinates.
+	 * @param maxX Right edge of the box.
+	 * @param minY Top edge of the box.
+	 * @param maxY Bottom edge of the box.
+	 * @return `false` if the box lies entirely outside `cullBoundsMin`/`cullBoundsMax`.
+	 */
+	bool isWorldBoxVisible(float minX, float maxX, float minY, float maxY) const;
 
 	/**
 	 * @brief GLFW callback resizing the viewport of the window that was actually resized.
@@ -704,6 +781,22 @@ private:
 	void bindRenderTarget(uint32_t framebufferId, int width, int height, const View* view);
 
 	/**
+	 * @brief Recomputes `cullBoundsMin`/`cullBoundsMax` from a view's center, size and rotation.
+	 *
+	 * Called whenever the view `activeRenderView` points at actually changes -- `bindRenderTarget`
+	 * (a render target switch) and `setView`/`setView(RenderTexture&, ...)` when they mutate the
+	 * view that is currently active -- rather than once per `drawQuad`/`drawCircle` call, since a
+	 * view changes far less often than shapes are drawn against it.
+	 *
+	 * A degenerate view (a zero-sized `size`, the same case `View::getViewProjectionMatrix` falls
+	 * back to an identity matrix for) maps to unbounded cull bounds instead: such a view draws
+	 * everything where it already is, so nothing should be culled against it either.
+	 *
+	 * @param view View to derive the cached world-space bounds from.
+	 */
+	void updateCullBounds(const View& view);
+
+	/**
 	 * @brief Applies `scissorRect` to `GL_SCISSOR_TEST`/`glScissor`, or disables the test if it is
 	 * empty.
 	 *
@@ -851,6 +944,15 @@ private:
 	 * rather than a copy so that a view mutation (always flushed first, see setView) is picked up
 	 * without needing to separately resync this field. */
 	const View* activeRenderView;
+
+	/* World-space axis-aligned bounding box of whichever view activeRenderView currently points at,
+	 * kept in sync by updateCullBounds. drawQuad/drawCircle/drawPrimitives test a shape's own
+	 * transformed AABB against this before doing any batch/geometry work, skipping it entirely when
+	 * the two don't overlap -- see isBoundsVisible. Starts unbounded so that a window whose
+	 * constructor bailed out before updateCullBounds still answers isVisible sensibly (cull
+	 * nothing) instead of from a zero-sized box at the origin. */
+	Vec2 cullBoundsMin;
+	Vec2 cullBoundsMax;
 
 	/* Height (in pixels/texels) of whichever target bindRenderTarget last bound -- what applyScissor
 	 * flips scissorRect's Y against, since that flip depends on whichever target is currently active.

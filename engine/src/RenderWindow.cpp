@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <thread>
 
 namespace gl2d {
@@ -473,8 +474,10 @@ void main()
 RenderWindow::RenderWindow(const WindowProps& props) :
 		nativeWindow(nullptr), vSync(true), framerateLimit(0), lastFrameTime(0.0),
 		maxQuads(std::clamp(props.maxQuads, 1u, MAX_QUADS_LIMIT)), maxVertices(maxQuads * 4),
-		maxIndices(maxQuads * 6), activeRenderView(&currentView), quadVertexCount(0),
-		quadIndexCount(0), textureSlotIndex(1) {
+		maxIndices(maxQuads * 6), activeRenderView(&currentView),
+		cullBoundsMin(-std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()),
+		cullBoundsMax(std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity()),
+		quadVertexCount(0), quadIndexCount(0), textureSlotIndex(1) {
 	if (props.maxQuads < 1u || props.maxQuads > MAX_QUADS_LIMIT) {
 		std::cerr << "[gl2d] maxQuads (" << props.maxQuads << ") out of range, clamped to "
 				<< maxQuads << std::endl;
@@ -491,6 +494,7 @@ RenderWindow::RenderWindow(const WindowProps& props) :
 
 	defaultView = viewForSize(getWidth(), getHeight());
 	currentView = defaultView;
+	updateCullBounds(currentView);
 
 	/* Matches what bindRenderTarget would set for the window on its first real call: applyScissor
 	 * flips Y against this immediately if setScissor is called before the first clear()/display(),
@@ -753,6 +757,14 @@ void RenderWindow::setView(const View& newView) {
 	}
 
 	currentView = newView;
+
+	/* Only when the window is the active render target: activeRenderView may currently point at a
+	 * RenderTexture's own view instead (drawing redirected there via setRenderTarget/clear(target,
+	 * ...)), in which case that view's cull bounds must stay as they are until it becomes active
+	 * again. */
+	if (activeRenderView == &currentView) {
+		updateCullBounds(currentView);
+	}
 }
 
 void RenderWindow::setView(RenderTexture& target, const View& newView) {
@@ -765,6 +777,13 @@ void RenderWindow::setView(RenderTexture& target, const View& newView) {
 	}
 
 	target.view = newView;
+
+	/* Same reasoning as setView(const View&): only refresh the cache if target is the render target
+	 * currently active, i.e. subsequent draws would actually use this view before the next
+	 * bindRenderTarget call refreshes it anyway. */
+	if (activeRenderView == &target.view) {
+		updateCullBounds(target.view);
+	}
 }
 
 const View& RenderWindow::getView() const {
@@ -1044,11 +1063,44 @@ void RenderWindow::bindRenderTarget(uint32_t framebufferId, int width, int heigh
 			static_cast<int>(viewportSize.x),
 			static_cast<int>(viewportSize.y));
 	activeRenderView = view;
+	updateCullBounds(*view);
 
 	/* scissorRect's Y-flip depends on the active target's height, so it must be redone here whenever
 	 * the target changes -- e.g. window vs. a RenderTexture of a different size. */
 	activeRenderTargetHeight = height;
 	applyScissor();
+}
+
+void RenderWindow::updateCullBounds(const View& view) {
+	Vec2 size = view.getSize();
+	if (size.x == 0.0f || size.y == 0.0f) {
+		cullBoundsMin = Vec2(-std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity());
+		cullBoundsMax = Vec2(std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity());
+		return;
+	}
+
+	Vec2 halfSize = size * 0.5f;
+	Vec2 center = view.getCenter();
+	float cosR = std::cos(toRadians(view.getRotation()));
+	float sinR = std::sin(toRadians(view.getRotation()));
+
+	const Vec2 localCorners[4] = {
+		Vec2(-halfSize.x, -halfSize.y), Vec2(halfSize.x, -halfSize.y),
+		Vec2(halfSize.x, halfSize.y), Vec2(-halfSize.x, halfSize.y),
+	};
+
+	Vec2 minPoint(std::numeric_limits<float>::max(), std::numeric_limits<float>::max());
+	Vec2 maxPoint(std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest());
+	for (const Vec2& corner : localCorners) {
+		Vec2 world = Vec2(corner.x * cosR - corner.y * sinR, corner.x * sinR + corner.y * cosR) + center;
+		minPoint.x = std::min(minPoint.x, world.x);
+		minPoint.y = std::min(minPoint.y, world.y);
+		maxPoint.x = std::max(maxPoint.x, world.x);
+		maxPoint.y = std::max(maxPoint.y, world.y);
+	}
+
+	cullBoundsMin = minPoint;
+	cullBoundsMax = maxPoint;
 }
 
 void RenderWindow::applyBlendMode(const BlendMode& blendMode) {
@@ -1162,14 +1214,39 @@ static void applyPixelsFlippedTexCoords(const std::shared_ptr<Texture2D>& textur
 	}
 }
 
-void RenderWindow::buildQuadVertices(const Mat4& transform, const Vec2& size, const Color& color,
-		float textureIndex, const Vec2& texCoordMin, const Vec2& texCoordMax, Vertex2D* vertices) {
-	const Vec2 localCorners[4] = {
-		Vec2(0.0f, 0.0f),
-		Vec2(size.x, 0.0f),
-		Vec2(size.x, size.y),
-		Vec2(0.0f, size.y),
-	};
+/**
+ * @brief Transforms a quad's four local corners into world space.
+ *
+ * The one place the corner order is defined -- `(0, 0)`, `(size.x, 0)`, `size`, `(0, size.y)` --
+ * so the cull test, the batched path and the immediate path cannot disagree about which four points
+ * a quad is made of. `drawQuad` transforms them once here and hands the same four to both
+ * `isBoundsVisible` and `buildQuadVertices`: those corners *are* the quad's geometry, so the cull
+ * test reuses work the draw had to do anyway instead of doubling it on every visible quad.
+ *
+ * `drawCircle` reuses it too -- a circle's local bounding square is `(0, 0)` to `(2 * radius,
+ * 2 * radius)`, which is exactly a quad of that size.
+ *
+ * `transformBoundsCorners` is the same construction over an arbitrary local box, for a shape whose
+ * geometry does not start at the local origin -- what the public `isVisible` hands to callers.
+ *
+ * @param transform Local-to-world transform.
+ * @param size Local width and height of the quad.
+ * @param corners Destination for the four transformed corners, in the order above.
+ */
+static void transformBoundsCorners(const Mat4& transform, const Vec2& localMin, const Vec2& localMax,
+		Vec3 (&corners)[4]) {
+	corners[0] = transformPoint2D(transform, localMin.x, localMin.y);
+	corners[1] = transformPoint2D(transform, localMax.x, localMin.y);
+	corners[2] = transformPoint2D(transform, localMax.x, localMax.y);
+	corners[3] = transformPoint2D(transform, localMin.x, localMax.y);
+}
+
+static void transformQuadCorners(const Mat4& transform, const Vec2& size, Vec3 (&corners)[4]) {
+	transformBoundsCorners(transform, Vec2(0.0f, 0.0f), size, corners);
+}
+
+void RenderWindow::buildQuadVertices(const Vec3 (&corners)[4], const Color& color, float textureIndex,
+		const Vec2& texCoordMin, const Vec2& texCoordMax, Vertex2D* vertices) {
 	const Vec2 texCoords[4] = {
 		Vec2(texCoordMin.x, texCoordMin.y),
 		Vec2(texCoordMax.x, texCoordMin.y),
@@ -1178,11 +1255,37 @@ void RenderWindow::buildQuadVertices(const Mat4& transform, const Vec2& size, co
 	};
 
 	for (int i = 0; i < 4; ++i) {
-		vertices[i].position = transformPoint2D(transform, localCorners[i].x, localCorners[i].y);
+		vertices[i].position = corners[i];
 		writeVertexColor(vertices[i].color, color);
 		vertices[i].texCoord = texCoords[i];
 		vertices[i].texIndex = textureIndex;
 	}
+}
+
+bool RenderWindow::isBoundsVisible(const Vec3 (&corners)[4]) const {
+	float minX = corners[0].x;
+	float maxX = corners[0].x;
+	float minY = corners[0].y;
+	float maxY = corners[0].y;
+	for (int i = 1; i < 4; ++i) {
+		minX = std::min(minX, corners[i].x);
+		maxX = std::max(maxX, corners[i].x);
+		minY = std::min(minY, corners[i].y);
+		maxY = std::max(maxY, corners[i].y);
+	}
+
+	return isWorldBoxVisible(minX, maxX, minY, maxY);
+}
+
+bool RenderWindow::isWorldBoxVisible(float minX, float maxX, float minY, float maxY) const {
+	return maxX >= cullBoundsMin.x && minX <= cullBoundsMax.x
+			&& maxY >= cullBoundsMin.y && minY <= cullBoundsMax.y;
+}
+
+bool RenderWindow::isVisible(const Mat4& transform, const Vec2& localMin, const Vec2& localMax) const {
+	Vec3 corners[4];
+	transformBoundsCorners(transform, localMin, localMax, corners);
+	return isBoundsVisible(corners);
 }
 
 void RenderWindow::drawQuadImmediate(const Mat4& transform, const Vec2& size, const Color& color,
@@ -1196,9 +1299,12 @@ void RenderWindow::drawQuadImmediate(const Mat4& transform, const Vec2& size, co
 	Vec2 flippedTexCoordMax = texCoordMax;
 	applyPixelsFlippedTexCoords(texture, flippedTexCoordMin, flippedTexCoordMax);
 
+	Vec3 corners[4];
+	transformQuadCorners(transform, size, corners);
+
 	/* Slot 0 is unused by a custom fragment stage, which samples u_Texture directly. */
 	Vertex2D vertices[4];
-	buildQuadVertices(transform, size, color, 0.0f, flippedTexCoordMin, flippedTexCoordMax, vertices);
+	buildQuadVertices(corners, color, 0.0f, flippedTexCoordMin, flippedTexCoordMax, vertices);
 
 	immediateQuadVertexBuffer->setData(vertices, static_cast<uint32_t>(sizeof(vertices)));
 
@@ -1224,6 +1330,19 @@ void RenderWindow::drawQuad(const Mat4& transform, const Vec2& size, const Color
 		return;
 	}
 
+	/* Transformed once here and reused by buildQuadVertices below, so a quad that survives the test
+	 * pays for its corners exactly once -- the cull test then costs only the min/max over four
+	 * points it already has. */
+	Vec3 corners[4];
+	transformQuadCorners(transform, size, corners);
+
+	/* Tested before any batch/texture-slot bookkeeping: a quad entirely outside the active view
+	 * contributes no pixels either way, so skipping it here is indistinguishable from submitting it
+	 * and letting it rasterize to nothing -- draw order is unaffected. */
+	if (!isBoundsVisible(corners)) {
+		return;
+	}
+
 	nextQuadBatchIfFull(texture, blendMode);
 
 	float textureIndex = resolveTextureSlot(texture);
@@ -1232,7 +1351,7 @@ void RenderWindow::drawQuad(const Mat4& transform, const Vec2& size, const Color
 	Vec2 flippedTexCoordMax = texCoordMax;
 	applyPixelsFlippedTexCoords(texture, flippedTexCoordMin, flippedTexCoordMax);
 
-	buildQuadVertices(transform, size, color, textureIndex, flippedTexCoordMin, flippedTexCoordMax,
+	buildQuadVertices(corners, color, textureIndex, flippedTexCoordMin, flippedTexCoordMax,
 			&quadVertexBufferBase[quadVertexCount]);
 
 	quadVertexCount += 4;
@@ -1250,6 +1369,24 @@ void RenderWindow::drawCircle(const Mat4& transform, float radius, uint32_t poin
 	uint32_t clampedPointCount = std::min(pointCount, MAX_CIRCLE_POINTS);
 	if (clampedPointCount < 3) {
 		return;
+	}
+
+	bool hasCustomShader = customShader && customShader->isValid();
+
+	/* Same reasoning as drawQuad's cull test: the circle's local bounding square is (0, 0) to
+	 * (2 * radius, 2 * radius), matching its (radius, radius) local center, so the quad corner
+	 * helper yields exactly the four points to test. Nothing downstream reuses them -- the fan is
+	 * built from its own rim points -- so unlike drawQuad this really is four extra transforms, paid
+	 * once per circle against a whole immediate draw call. Skipped for a custom shader, exactly as
+	 * drawQuad skips it by taking its immediate path before testing: a user vertex stage may move
+	 * the geometry anywhere, so a CPU-side bounding box is no longer a bound on what the draw
+	 * actually covers. */
+	if (!hasCustomShader) {
+		Vec3 boundsCorners[4];
+		transformQuadCorners(transform, Vec2(radius * 2.0f, radius * 2.0f), boundsCorners);
+		if (!isBoundsVisible(boundsCorners)) {
+			return;
+		}
 	}
 
 	/* Drawn immediately (not batched with quads) so that draw order is preserved when a circle is
@@ -1285,7 +1422,7 @@ void RenderWindow::drawCircle(const Mat4& transform, float radius, uint32_t poin
 			static_cast<uint32_t>(circleVertices.size() * sizeof(Vertex2D)));
 	circleVertexArray->bind();
 
-	if (customShader && customShader->isValid()) {
+	if (hasCustomShader) {
 		bindCustomShaderForImmediateDraw(customShader, nullptr);
 	} else {
 		bindDefaultShader();
@@ -1322,26 +1459,51 @@ void RenderWindow::drawPrimitives(const Mat4& transform, const Vertex* vertices,
 
 	makeContextCurrent();
 
-	/* Drawn immediately (not batched with quads), for the same reason as drawCircle: preserves
-	 * draw order when this is submitted in between two quads. */
-	flushQuadBatch();
+	bool hasCustomShader = customShader && customShader->isValid();
 
-	ensurePrimitiveCapacity(static_cast<uint32_t>(count));
-
+	/* Unlike a quad or a circle, a raw primitive's bounds don't follow from its arguments -- they
+	 * only fall out of a pass over the vertices. Rather than pay for a separate pass, the
+	 * world-space box is accumulated inside the transform loop this call has to run anyway, which
+	 * puts the cull test *after* it. */
 	primitiveVerticesBase.resize(count);
+	float minX = std::numeric_limits<float>::max();
+	float maxX = std::numeric_limits<float>::lowest();
+	float minY = std::numeric_limits<float>::max();
+	float maxY = std::numeric_limits<float>::lowest();
 	for (std::size_t i = 0; i < count; ++i) {
 		Vertex2D& vertex = primitiveVerticesBase[i];
 		vertex.position = transformPoint2D(transform, vertices[i].position.x, vertices[i].position.y);
 		writeVertexColor(vertex.color, vertices[i].color);
 		vertex.texCoord = Vec2(0.0f, 0.0f);
 		vertex.texIndex = 0.0f;
+
+		minX = std::min(minX, vertex.position.x);
+		maxX = std::max(maxX, vertex.position.x);
+		minY = std::min(minY, vertex.position.y);
+		maxY = std::max(maxY, vertex.position.y);
 	}
+
+	/* Skipped for a custom shader for the same reason drawQuad/drawCircle skip theirs: a user vertex
+	 * stage may move the geometry anywhere these transformed positions don't describe. */
+	if (!hasCustomShader && !isWorldBoxVisible(minX, maxX, minY, maxY)) {
+		return;
+	}
+
+	ensurePrimitiveCapacity(static_cast<uint32_t>(count));
+
+	/* Drawn immediately (not batched with quads), for the same reason as drawCircle: preserves draw
+	 * order when this is submitted in between two quads. Flushed only once this call is certain to
+	 * draw, which is late but still before its own draw call -- all draw order asks for. Everything
+	 * above is pure CPU work into primitiveVerticesBase, so a primitive that culls out leaves the
+	 * pending batch whole instead of splitting it (and releasing its texture slots) for a draw that
+	 * never happens. */
+	flushQuadBatch();
 
 	primitiveVertexBuffer->setData(primitiveVerticesBase.data(),
 			static_cast<uint32_t>(count * sizeof(Vertex2D)));
 	primitiveVertexArray->bind();
 
-	if (customShader && customShader->isValid()) {
+	if (hasCustomShader) {
 		bindCustomShaderForImmediateDraw(customShader, nullptr);
 	} else {
 		bindDefaultShader();

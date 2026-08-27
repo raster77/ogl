@@ -46,6 +46,7 @@ done
 | `PostProcessResize.cpp` | oui | `resize()` puis frame complète : pas d'erreur GL, blit rééchantillonné correctement, `resize()` vers la même taille est un no-op ; une caméra posée via `setView` survit à `resize()`, et une chaîne qui n'a jamais appelé `setView` reste calée sur la nouvelle taille (section 1.2). |
 | `PostProcessScissor.cpp` | oui | Le même rectangle scissor est retourné en Y contre la hauteur propre de chaque cible successive (fenêtre, puis `RenderTexture` de hauteur différente, puis retour) ; `clear()` est bien découpé par le scissor (section 2.1) ; une largeur/hauteur négative est clampée plutôt que transmise à `glScissor` (section 1.3). |
 | `PostProcessMidFrameMutation.cpp` | oui | `chain.addEffect()`/`chain.resize()` appelés entre `clear()` et `display()` (section 1.1) : la scène du frame en cours n'est pas perdue dans le framebuffer de la fenêtre. |
+| `Culling.cpp` | oui | Écrit pendant [../new-features.md](../new-features.md) (item "Culling"). Un quad/cercle loin hors-vue ne perturbe pas le lot autour de lui ; un quad à cheval sur le bord de la vue reste dessiné (test AABB conservateur) ; faire défiler la vue rend visible un quad précédemment hors-vue ; une vue tournée ne rejette pas à tort une forme proche de son centre ; une vue dégénérée (taille nulle) ne rejette rien, comme le repli identité de `View::getViewProjectionMatrix` ; un quad **et** un cercle hors-vue qu'un vertex shader personnalisé ramène à l'écran restent dessinés, le culling étant sauté dès qu'un shader valide est fourni. Couvre aussi `drawPrimitives` : un `ConvexShape`/`PrimitiveArray` hors-vue est rejeté sans perturber les quads voisins ; un primitif visible reste à sa place dans l'ordre de soumission, malgré le `flushQuadBatch` déplacé après la construction de ses sommets ; les bornes cachées d'un `ConvexShape` englobent son contour et pas seulement son remplissage. |
 
 ## Deux pièges rencontrés en les écrivant
 
@@ -59,7 +60,7 @@ done
 
 ## Sans écran
 
-Les treize tests marqués « écran » créent une `RenderWindow` et appellent directement des
+Les quatorze tests marqués « écran » créent une `RenderWindow` et appellent directement des
 fonctions GL. Sans serveur X, la création échoue — la bibliothèque se dégrade
 correctement, chaque appel de dessin devenant inopérant — mais les appels GL bruts
 passeraient par des pointeurs que glad n'a jamais pu charger. Ils s'arrêtent donc tôt

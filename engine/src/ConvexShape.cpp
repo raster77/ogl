@@ -5,7 +5,9 @@
 #include "gl2d/RenderWindow.hpp"
 #include "gl2d/Vertex.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace gl2d {
 
@@ -91,6 +93,22 @@ std::vector<Vertex> buildOutlineVertices(const std::vector<Vec2>& points, float 
 	return ring;
 }
 
+/**
+ * @brief Grows a local-space bounding box to contain every vertex of `vertices`.
+ *
+ * @param vertices Vertices to take in; an empty set leaves the box untouched.
+ * @param boundsMin Minimum corner, updated in place.
+ * @param boundsMax Maximum corner, updated in place.
+ */
+void accumulateBounds(const std::vector<Vertex>& vertices, Vec2& boundsMin, Vec2& boundsMax) {
+	for (const Vertex& vertex : vertices) {
+		boundsMin.x = std::min(boundsMin.x, vertex.position.x);
+		boundsMin.y = std::min(boundsMin.y, vertex.position.y);
+		boundsMax.x = std::max(boundsMax.x, vertex.position.x);
+		boundsMax.y = std::max(boundsMax.y, vertex.position.y);
+	}
+}
+
 } /* namespace */
 
 ConvexShape::ConvexShape(std::size_t pointCount) :
@@ -157,6 +175,13 @@ void ConvexShape::updateVerticesIfDirty() const {
 		cachedFillVertices.emplace_back(point, color);
 	}
 
+	/* Starts inverted so the first vertex seen sets both corners; draw() bails out before using it
+	 * when there are fewer than three points, so it is never read while still inverted. */
+	cachedBoundsMin = Vec2(std::numeric_limits<float>::max(), std::numeric_limits<float>::max());
+	cachedBoundsMax = Vec2(std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest());
+	accumulateBounds(cachedFillVertices, cachedBoundsMin, cachedBoundsMax);
+	accumulateBounds(cachedOutlineVertices, cachedBoundsMin, cachedBoundsMax);
+
 	verticesDirty = false;
 }
 
@@ -166,6 +191,16 @@ void ConvexShape::draw(RenderWindow& target, const RenderStates& states) const {
 	}
 
 	updateVerticesIfDirty();
+
+	/* Culled here rather than left to drawPrimitives, which can only reach the same conclusion after
+	 * transforming every vertex of both passes: this shape already knows its local bounds, cached
+	 * behind the same dirty flag as the vertices themselves. Skipped for a custom shader, matching
+	 * what drawQuad/drawCircle/drawPrimitives do -- a user vertex stage may move the geometry
+	 * somewhere these bounds don't describe. */
+	bool hasCustomShader = states.shader && states.shader->isValid();
+	if (!hasCustomShader && !target.isVisible(getTransform(), cachedBoundsMin, cachedBoundsMax)) {
+		return;
+	}
 
 	if (outlineThickness != 0.0f) {
 		target.drawPrimitives(getTransform(), cachedOutlineVertices.data(), cachedOutlineVertices.size(),

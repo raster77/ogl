@@ -129,7 +129,8 @@ protected:
 
 private:
 	/**
-	 * @brief Rebuilds `cachedFillVertices`/`cachedOutlineVertices` if a setter invalidated them.
+	 * @brief Rebuilds `cachedFillVertices`/`cachedOutlineVertices` and their bounds if a setter
+	 * invalidated them.
 	 *
 	 * These vertices depend only on `points`/`color`/`outlineColor`/`outlineThickness`, never on this
 	 * shape's transform, so a shape that isn't being reshaped every frame recomputes nothing here --
@@ -145,6 +146,15 @@ private:
 	/* Mutable so draw() stays const: this cache is an implementation detail, not observable state. */
 	mutable std::vector<Vertex> cachedFillVertices;
 	mutable std::vector<Vertex> cachedOutlineVertices;
+
+	/* Local-space box around both vertex sets above, so draw() can ask RenderWindow::isVisible
+	 * whether this shape is worth submitting at all. Cached with the vertices rather than measured
+	 * per draw because it costs nothing here: it is rebuilt only when the points actually change,
+	 * whereas RenderWindow::drawPrimitives can only find the same box after transforming every
+	 * vertex. One box covers both passes -- whichever of outline and fill reaches furthest. */
+	mutable Vec2 cachedBoundsMin;
+	mutable Vec2 cachedBoundsMax;
+
 	mutable bool verticesDirty = true;
 };
 
