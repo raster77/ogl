@@ -72,6 +72,10 @@ public:
 	 * For a pass needing more than the source: a LUT for color grading, a noise map for distortion.
 	 * Up to `MAX_EXTRA_INPUTS` of them.
 	 *
+	 * An input whose texture turns out to be invalid at `apply` time is logged and its uniform is
+	 * pointed back at unit 0 (the pass's own source) rather than left on the unit an earlier `apply`
+	 * gave it, which some other input now owns.
+	 *
 	 * @param uniformName `sampler2D` uniform the texture is bound to.
 	 * @param texture Texture to bind, or an empty pointer to remove a previously set input.
 	 */

@@ -84,6 +84,12 @@ void ShaderEffect::apply(const PostProcessContext& context) {
 		if (!input.second->isValid()) {
 			std::cerr << "[gl2d] ShaderEffect::apply: input \"" << input.first
 					<< "\" is not a valid texture; skipped" << std::endl;
+			/* Pointed at unit 0 rather than left untouched: a sampler uniform keeps the unit an
+			 * earlier apply gave it, and that unit now holds a different texture, so skipping the
+			 * setInt would make the pass silently sample the wrong input instead of nothing at all.
+			 * Unit 0 is the one unit whose contents this pass always knows -- the drawQuad below binds
+			 * the pass source there (or the 1x1 white texture, if even that is invalid). */
+			shader->setInt(input.first, 0);
 			continue;
 		}
 
@@ -105,8 +111,11 @@ void ShaderEffect::apply(const PostProcessContext& context) {
 	Vec2 size(static_cast<float>(context.destination.getWidth()),
 			static_cast<float>(context.destination.getHeight()));
 
-	/* Immediate path (custom shader): one draw call, not batched -- and drawQuad applies the
-	 * pixelsFlipped texCoord swap that keeps a chained image upright (see this class's docs). */
+	/* Immediate path: drawQuad only batches a custom-shader quad submitted from inside a Drawable's
+	 * draw, and this is a direct call, so the draw call is issued before drawQuad returns -- which is
+	 * what lets the setInput/setSceneInput textures bound on units 1+ just above survive to it. And
+	 * drawQuad applies the pixelsFlipped texCoord swap that keeps a chained image upright (see this
+	 * class's docs). */
 	window.drawQuad(Mat4::identity(), size, Color::WHITE, context.source, shader, BlendMode::NONE);
 }
 

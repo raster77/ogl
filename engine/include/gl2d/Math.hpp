@@ -260,6 +260,37 @@ public:
 	}
 
 	/**
+	 * @brief Applies a translation *after* an existing transform, without a full matrix product.
+	 *
+	 * Specialization of `operator*(const Mat4&)` for `transform * Mat4::translate(...)`, the shape
+	 * every glyph of a `Text`/`SdfText` needs: translating on the right leaves the upper-left 3x3
+	 * block untouched and only moves the translation column, which lands exactly on
+	 * `transformPoint2D(transform, translation.x, translation.y)`. So this does six multiplications
+	 * where the general product does sixty-four.
+	 *
+	 * Assumes an affine `transform`, i.e. a last row of `(0, 0, 0, 1)`, as every matrix built by
+	 * `Transformable` is -- the same assumption `transformPoint2D` documents, and for the same
+	 * reason: a projective matrix would also have its `w` row changed by the product, which this
+	 * carries over unchanged.
+	 *
+	 * @param transform Transform the translation is applied after.
+	 * @param translation Translation applied first, in `transform`'s local space.
+	 * @return `transform * Mat4::translate(Vec3(translation, 0))`.
+	 */
+	static constexpr Mat4 translatedBy(const Mat4& transform, const Vec2& translation) {
+		Mat4 result = transform;
+
+		result.elements[12] = transform.elements[0] * translation.x
+				+ transform.elements[4] * translation.y + transform.elements[12];
+		result.elements[13] = transform.elements[1] * translation.x
+				+ transform.elements[5] * translation.y + transform.elements[13];
+		result.elements[14] = transform.elements[2] * translation.x
+				+ transform.elements[6] * translation.y + transform.elements[14];
+
+		return result;
+	}
+
+	/**
 	 * @brief Builds a rotation matrix around the Z axis.
 	 *
 	 * @param angleRadians Rotation angle, in radians.

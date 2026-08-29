@@ -22,6 +22,12 @@ class Shader;
  * white texture at unit 0. Custom uniforms (e.g. a time value) must be set by the caller via
  * `shader->setFloat(...)` etc. each frame, before `RenderWindow::draw` -- no separate `bind()` call
  * is needed, since every `Shader` setter binds the program itself (see `Shader.hpp`).
+ *
+ * Quads drawn with one custom shader are batched into a single draw call the way default-shader
+ * ones are, with one extra restriction each: the batch holds a single texture, sampled from unit 0,
+ * and it never crosses a `RenderWindow::draw` boundary -- which is what keeps the uniforms above
+ * meaning what they meant when the quads were submitted. `CircleShape` and `PrimitiveArray` are
+ * never batched, custom shader or not.
  */
 struct RenderStates {
 	/**
@@ -73,8 +79,8 @@ struct RenderStates {
 	 * defaults to standard alpha blending (`BlendMode::ALPHA`).
 	 *
 	 * A quad batch shares a single draw call, so a batched quad whose blend mode differs from the
-	 * one already accumulated flushes the pending batch first, the same as a texture that no
-	 * longer fits in the remaining slots.
+	 * one already accumulated flushes the pending batch first, the same as a shader that differs, or
+	 * a texture that no longer fits in the remaining slots.
 	 */
 	BlendMode blendMode = BlendMode::ALPHA;
 };

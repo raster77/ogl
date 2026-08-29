@@ -1,6 +1,7 @@
 #include "gl2d/AnimatedSprite.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <utility>
 
 namespace gl2d {
@@ -116,19 +117,34 @@ void AnimatedSprite::update(Time deltaTime) {
 	std::size_t previousFrame = currentFrame;
 
 	elapsedInFrame += deltaTime;
-	while (elapsedInFrame >= frameTime) {
-		elapsedInFrame -= frameTime;
-		++currentFrame;
-		if (currentFrame >= sequenceLength) {
-			if (looping) {
-				currentFrame = 0;
-			} else {
-				currentFrame = sequenceLength - 1;
-				playing = false;
-				elapsedInFrame = Time::Zero;
-				break;
-			}
-		}
+
+	/* How many whole frames the elapsed time covers, computed rather than stepped one frame at a
+	 * time: a `deltaTime` of several seconds against a short `frameTime` -- a breakpoint, a stalled
+	 * frame, a window dragged around -- would otherwise spin tens of thousands of iterations to land
+	 * on the state a division reaches directly. */
+	int64_t frameMicroseconds = frameTime.asMicroseconds();
+	int64_t framesAdvanced = elapsedInFrame.asMicroseconds() / frameMicroseconds;
+	if (framesAdvanced <= 0) {
+		return;
+	}
+
+	elapsedInFrame -= Time::microseconds(framesAdvanced * frameMicroseconds);
+
+	if (looping) {
+		/* Reduced before the addition rather than after: `framesAdvanced` is unbounded, while
+		 * `currentFrame` plus a wrapped count cannot overflow. */
+		int64_t length = static_cast<int64_t>(sequenceLength);
+		int64_t wrapped = framesAdvanced % length;
+		currentFrame = static_cast<std::size_t>((static_cast<int64_t>(currentFrame) + wrapped) % length);
+		/* Strictly greater: landing exactly on the last frame is not the end of the animation, it is
+		 * the last frame being displayed for its own frameTime. Playback stops only once the elapsed
+		 * time would carry it past that. */
+	} else if (framesAdvanced > static_cast<int64_t>(sequenceLength - 1 - currentFrame)) {
+		currentFrame = sequenceLength - 1;
+		playing = false;
+		elapsedInFrame = Time::Zero;
+	} else {
+		currentFrame += static_cast<std::size_t>(framesAdvanced);
 	}
 
 	/* Only on an actual frame change: a texture rectangle the caller set itself -- e.g. the

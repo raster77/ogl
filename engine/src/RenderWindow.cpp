@@ -828,11 +828,19 @@ Vec2 RenderWindow::mapCoordsToPixel(const Vec2& point) const {
 }
 
 Vec2 RenderWindow::mapCoordsToPixel(const Vec2& point, const View& view) const {
+	/* Same degenerate case, and same answer, as mapPixelToCoords: a minimized window has no pixels to
+	 * map to, and resolveViewportPixels would scale by a zero framebuffer size. */
+	int width = getWidth();
+	int height = getHeight();
+	if (width <= 0 || height <= 0) {
+		return Vec2();
+	}
+
 	Vec4 clip = view.getViewProjectionMatrix() * Vec4(Vec3(point, 0.0f), 1.0f);
 
 	Vec2 viewportPosition;
 	Vec2 viewportSize;
-	resolveViewportPixels(view, getWidth(), getHeight(), viewportPosition, viewportSize);
+	resolveViewportPixels(view, width, height, viewportPosition, viewportSize);
 
 	return Vec2(
 			viewportPosition.x + (clip.x + 1.0f) * 0.5f * viewportSize.x,
@@ -929,7 +937,20 @@ void RenderWindow::draw(const Drawable& drawable, const RenderStates& states) {
 		return;
 	}
 
+	/* A custom-shader batch must not outlive the draw that filled it. The batch defers its draw call,
+	 * while a custom shader's uniforms are set by the drawable (or by the caller right before this)
+	 * and read only when that call finally happens -- so deferring is safe exactly as long as nothing
+	 * else can touch the shader in between. Flushing on the way in and on the way out narrows the
+	 * window to this one drawable, nested draws included. The default-shader batch is deliberately
+	 * left alone: it has no such state and must keep accumulating across drawables. */
+	flushCustomShaderBatch();
+
+	bool wasInsideDrawableDraw = insideDrawableDraw;
+	insideDrawableDraw = true;
 	drawable.draw(*this, states);
+	insideDrawableDraw = wasInsideDrawableDraw;
+
+	flushCustomShaderBatch();
 }
 
 void RenderWindow::display() {
@@ -1034,7 +1055,7 @@ void RenderWindow::bindDefaultShader() {
 	shader->setMat4("u_ViewProjection", activeRenderView->getViewProjectionMatrix());
 }
 
-void RenderWindow::bindCustomShaderForImmediateDraw(const std::shared_ptr<Shader>& customShader,
+void RenderWindow::bindCustomShader(const std::shared_ptr<Shader>& customShader,
 		const std::shared_ptr<Texture2D>& texture) {
 	const std::shared_ptr<Texture2D>& boundTexture = (texture && texture->isValid()) ? texture : whiteTexture;
 	boundTexture->bind(0);
@@ -1121,6 +1142,11 @@ void RenderWindow::startQuadBatch() {
 		textureSlots[i].reset();
 	}
 	textureSlotIndex = 1;
+
+	/* Same reasoning for a custom-shader batch's shader and its single texture; a new batch starts as
+	 * a default-shader one until a quad says otherwise. */
+	currentBatchShader.reset();
+	currentBatchTexture.reset();
 }
 
 void RenderWindow::flushQuadBatch() {
@@ -1132,14 +1158,22 @@ void RenderWindow::flushQuadBatch() {
 	 * or after user code bound a program of its own, would otherwise draw with whatever program is
 	 * current and a u_ViewProjection still at its zero-initialized value -- every vertex collapses to
 	 * w = 0 and nothing rasterizes, silently. */
-	bindDefaultShader();
+	if (currentBatchShader) {
+		bindCustomShader(currentBatchShader, currentBatchTexture);
+	} else {
+		bindDefaultShader();
+	}
 	applyBlendMode(currentBatchBlendMode);
 
 	uint32_t dataSize = static_cast<uint32_t>(quadVertexCount * sizeof(Vertex2D));
 	quadVertexBuffer->setData(quadVertexBufferBase.data(), dataSize);
 
-	for (uint32_t i = 0; i < textureSlotIndex; ++i) {
-		textureSlots[i]->bind(i);
+	/* Only the default shader reads the slot array: a custom fragment stage samples u_Texture on
+	 * unit 0, where bindCustomShader has just bound the batch's single texture. */
+	if (!currentBatchShader) {
+		for (uint32_t i = 0; i < textureSlotIndex; ++i) {
+			textureSlots[i]->bind(i);
+		}
 	}
 
 	quadVertexArray->bind();
@@ -1148,21 +1182,43 @@ void RenderWindow::flushQuadBatch() {
 	startQuadBatch();
 }
 
-void RenderWindow::nextQuadBatchIfFull(const std::shared_ptr<Texture2D>& texture, const BlendMode& blendMode) {
-	/* Only a texture that isn't bound in this batch yet needs a free slot: an untextured quad, or
-	 * one reusing a texture already present, fits even when every slot is taken. An empty batch
-	 * (quadIndexCount == 0) never counts as a blend mode mismatch: it has no established blend mode
-	 * of its own yet, it is about to adopt the incoming one below. */
-	bool needsNewSlot = texture && texture->isValid() && findTextureSlot(*texture) < 0;
-	bool blendModeChanged = quadIndexCount > 0 && blendMode != currentBatchBlendMode;
+void RenderWindow::flushCustomShaderBatch() {
+	if (currentBatchShader) {
+		flushQuadBatch();
+	}
+}
+
+void RenderWindow::nextQuadBatchIfFull(const std::shared_ptr<Texture2D>& texture, const BlendMode& blendMode,
+		const std::shared_ptr<Shader>& customShader) {
+	/* One batch is one draw call, so it can only carry one shader: an incoming quad drawn with
+	 * another one ends it, exactly as a differing blend mode does. A custom-shader batch also carries
+	 * a single texture rather than MAX_TEXTURE_SLOTS -- its fragment stage samples u_Texture on unit
+	 * 0 (the contract in RenderStates) and never reads the slot array -- so a different texture ends
+	 * it too. For the default shader the slot test stands: only a texture that isn't bound in this
+	 * batch yet needs a free slot, an untextured quad or one reusing a texture already present fits
+	 * even when every slot is taken. An empty batch (quadIndexCount == 0) never counts as a mismatch:
+	 * it has no shader, texture or blend mode of its own yet, it is about to adopt the incoming ones
+	 * below. */
+	const Shader* batchShader = (customShader && customShader->isValid()) ? customShader.get() : nullptr;
+	bool started = quadIndexCount > 0;
+
+	bool needsNewSlot = !batchShader && texture && texture->isValid() && findTextureSlot(*texture) < 0;
+	bool shaderChanged = started && batchShader != currentBatchShader.get();
+	bool textureChanged = started && batchShader && texture.get() != currentBatchTexture.get();
+	bool blendModeChanged = started && blendMode != currentBatchBlendMode;
 
 	if (quadIndexCount >= maxIndices || (needsNewSlot && textureSlotIndex >= MAX_TEXTURE_SLOTS)
-			|| blendModeChanged) {
+			|| shaderChanged || textureChanged || blendModeChanged) {
 		flushQuadBatch();
 	}
 
 	if (quadIndexCount == 0) {
 		currentBatchBlendMode = blendMode;
+
+		if (batchShader) {
+			currentBatchShader = customShader;
+			currentBatchTexture = texture;
+		}
 	}
 }
 
@@ -1308,7 +1364,7 @@ void RenderWindow::drawQuadImmediate(const Mat4& transform, const Vec2& size, co
 
 	immediateQuadVertexBuffer->setData(vertices, static_cast<uint32_t>(sizeof(vertices)));
 
-	bindCustomShaderForImmediateDraw(customShader, texture);
+	bindCustomShader(customShader, texture);
 	applyBlendMode(blendMode);
 
 	immediateQuadVertexArray->bind();
@@ -1324,7 +1380,15 @@ void RenderWindow::drawQuad(const Mat4& transform, const Vec2& size, const Color
 
 	makeContextCurrent();
 
-	if (customShader && customShader->isValid()) {
+	bool hasCustomShader = customShader && customShader->isValid();
+
+	/* A custom-shader quad only joins the batch when it comes from a Drawable's draw(): the batch
+	 * defers its draw call, and a custom shader draws with whatever uniforms are current when that
+	 * finally happens -- draw() is what bounds the deferral to the single drawable that could have
+	 * set them. A direct caller has no such bracket, so it keeps the immediate path and its draw call
+	 * is issued before drawQuad returns: ShaderEffect relies on exactly that, binding its extra input
+	 * textures on units 1+ right before submitting its full-screen quad. */
+	if (hasCustomShader && !insideDrawableDraw) {
 		drawQuadImmediate(transform, size, color, texture, customShader, blendMode, texCoordMin,
 				texCoordMax);
 		return;
@@ -1338,14 +1402,17 @@ void RenderWindow::drawQuad(const Mat4& transform, const Vec2& size, const Color
 
 	/* Tested before any batch/texture-slot bookkeeping: a quad entirely outside the active view
 	 * contributes no pixels either way, so skipping it here is indistinguishable from submitting it
-	 * and letting it rasterize to nothing -- draw order is unaffected. */
-	if (!isBoundsVisible(corners)) {
+	 * and letting it rasterize to nothing -- draw order is unaffected. Skipped for a custom shader,
+	 * whose vertex stage may move the geometry anywhere these corners no longer describe. */
+	if (!hasCustomShader && !isBoundsVisible(corners)) {
 		return;
 	}
 
-	nextQuadBatchIfFull(texture, blendMode);
+	nextQuadBatchIfFull(texture, blendMode, customShader);
 
-	float textureIndex = resolveTextureSlot(texture);
+	/* A custom fragment stage samples u_Texture on unit 0 rather than the slot array, so it spends no
+	 * slot: the batch binds its one texture there itself, at flush time. */
+	float textureIndex = hasCustomShader ? 0.0f : resolveTextureSlot(texture);
 
 	Vec2 flippedTexCoordMin = texCoordMin;
 	Vec2 flippedTexCoordMax = texCoordMax;
@@ -1423,7 +1490,7 @@ void RenderWindow::drawCircle(const Mat4& transform, float radius, uint32_t poin
 	circleVertexArray->bind();
 
 	if (hasCustomShader) {
-		bindCustomShaderForImmediateDraw(customShader, nullptr);
+		bindCustomShader(customShader, nullptr);
 	} else {
 		bindDefaultShader();
 		whiteTexture->bind(0);
@@ -1504,7 +1571,7 @@ void RenderWindow::drawPrimitives(const Mat4& transform, const Vertex* vertices,
 	primitiveVertexArray->bind();
 
 	if (hasCustomShader) {
-		bindCustomShaderForImmediateDraw(customShader, nullptr);
+		bindCustomShader(customShader, nullptr);
 	} else {
 		bindDefaultShader();
 		whiteTexture->bind(0);

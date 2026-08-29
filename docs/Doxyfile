@@ -1,0 +1,38 @@
+# Minimal Doxyfile for gl2d -- only options that diverge from doxygen's built-in defaults are
+# listed; run `doxygen -g -` to see every other option's default value.
+#
+# Usage (from this docs/ directory):
+#   doxygen Doxyfile
+# Output lands in build/docs/html/index.html, relative to the repo root (build/ is already
+# gitignored, so generated docs never get committed by accident). Doxygen resolves every relative
+# path below against the directory doxygen is *run from*, not this file's location -- hence the
+# `../` prefixes, since this Doxyfile now lives in docs/ rather than the repo root.
+
+PROJECT_NAME           = "gl2d"
+PROJECT_BRIEF          = "A minimal 2D OpenGL rendering pipeline/framework"
+OUTPUT_DIRECTORY       = ../build/docs
+STRIP_FROM_PATH        = ..
+
+# engine/ is the library; examples/ and tests/ aren't part of its public API, and libs/ is
+# vendored third-party source (glad/glfw/stb) that CLAUDE.md says not to touch or document here.
+INPUT                  = ../engine/include ../engine/src
+RECURSIVE               = YES
+FILE_PATTERNS          = *.hpp *.cpp
+
+# Every class and public/protected method already carries a Javadoc-style /** @brief ... */ block
+# (see CLAUDE.md's Conventions) -- @brief is always explicit, so don't auto-derive it from the
+# first sentence, and flag anything that's slipped through undocumented.
+JAVADOC_AUTOBRIEF       = NO
+EXTRACT_ALL             = NO
+EXTRACT_PRIVATE         = NO
+EXTRACT_STATIC          = YES
+WARN_IF_UNDOCUMENTED    = YES
+
+GENERATE_HTML           = YES
+GENERATE_LATEX          = NO
+HAVE_DOT                = NO
+SOURCE_BROWSER          = YES
+
+# .hpp isn't one of doxygen's built-in extensions -- without this it would try to parse headers as
+# plain text instead of C++.
+EXTENSION_MAPPING       = hpp=C++

@@ -40,21 +40,46 @@ static void applyDefaultSampling() {
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
 
-Texture2D::Texture2D(uint32_t width, uint32_t height) :
+Texture2D::Texture2D(uint32_t width, uint32_t height, Format format) :
 		rendererId(0), width(width), height(height), internalFormat(GL_RGBA8), dataFormat(GL_RGBA),
-		smooth(true), repeated(false) {
+		format(format), smooth(true), repeated(false) {
+	/* No default label on purpose, so -Wswitch (armed as -Werror=switch) flags a format added
+	 * without an entry here, the same way shaderDataTypeInfo and the toGl* tables are. */
+	switch (format) {
+		case Format::RGBA:
+			internalFormat = GL_RGBA8;
+			dataFormat = GL_RGBA;
+			break;
+		case Format::Alpha:
+			internalFormat = GL_R8;
+			dataFormat = GL_RED;
+			break;
+	}
+
 	glGenTextures(1, &rendererId);
 	glBindTexture(GL_TEXTURE_2D, rendererId);
 
 	glTexImage2D(GL_TEXTURE_2D, 0, static_cast<int>(internalFormat), static_cast<int>(width),
 			static_cast<int>(height), 0, dataFormat, GL_UNSIGNED_BYTE, nullptr);
 
+	/* A GL_RED texture samples as (r, 0, 0, 1); swizzled here to (1, 1, 1, r) so the single stored
+	 * channel lands in alpha and the three color channels read as white -- exactly what expanding the
+	 * same bitmap to opaque-white RGBA would have produced, but a quarter of the memory and of the
+	 * upload. The loading constructor swizzles a grayscale *image* the other way, to (r, r, r, 1),
+	 * because there the channel is a color rather than a coverage. */
+	if (format == Format::Alpha) {
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, GL_ONE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_G, GL_ONE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, GL_ONE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_RED);
+	}
+
 	applyDefaultSampling();
 }
 
 Texture2D::Texture2D(const std::string& path) :
-		rendererId(0), width(0), height(0), internalFormat(0), dataFormat(0), path(path), smooth(true),
-		repeated(false) {
+		rendererId(0), width(0), height(0), internalFormat(0), dataFormat(0), format(Format::RGBA),
+		path(path), smooth(true), repeated(false) {
 	int loadedWidth = 0;
 	int loadedHeight = 0;
 	int loadedChannels = 0;
@@ -167,6 +192,14 @@ void Texture2D::setData(const void* data, uint32_t size) {
 			dataFormat, GL_UNSIGNED_BYTE, data);
 
 	glPixelStorei(GL_UNPACK_ALIGNMENT, previousAlignment);
+
+	/* glTexSubImage2D only writes level 0: on an already-mipmapped texture, levels 1..N would keep
+	 * the previous image and every minified sample would read stale data -- silently, since level 0
+	 * (and so any 1:1 inspection) looks correct. Regenerating here is what makes setData/setMipmapped
+	 * order-independent, the same way setSmooth/setMipmapped already are. */
+	if (mipmapped) {
+		glGenerateMipmap(GL_TEXTURE_2D);
+	}
 }
 
 uint32_t Texture2D::getWidth() const {
@@ -175,6 +208,10 @@ uint32_t Texture2D::getWidth() const {
 
 uint32_t Texture2D::getHeight() const {
 	return height;
+}
+
+Texture2D::Format Texture2D::getFormat() const {
+	return format;
 }
 
 const std::string& Texture2D::getPath() const {
@@ -192,13 +229,36 @@ void Texture2D::setSmooth(bool smooth) {
 	}
 
 	glBindTexture(GL_TEXTURE_2D, rendererId);
-	int filter = smooth ? GL_LINEAR : GL_NEAREST;
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+	int magFilter = smooth ? GL_LINEAR : GL_NEAREST;
+	/* Minification alone picks a mip-aware filter when mipmapped is set, so setSmooth/setMipmapped
+	 * compose correctly regardless of call order. */
+	int minFilter = mipmapped ? (smooth ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_NEAREST) : magFilter;
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, magFilter);
 }
 
 bool Texture2D::isSmooth() const {
 	return smooth;
+}
+
+void Texture2D::setMipmapped(bool mipmapped) {
+	this->mipmapped = mipmapped;
+	if (rendererId == 0) {
+		return;
+	}
+
+	glBindTexture(GL_TEXTURE_2D, rendererId);
+	if (mipmapped) {
+		glGenerateMipmap(GL_TEXTURE_2D);
+	}
+
+	int minFilter = mipmapped ? (smooth ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_NEAREST)
+			: (smooth ? GL_LINEAR : GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter);
+}
+
+bool Texture2D::isMipmapped() const {
+	return mipmapped;
 }
 
 void Texture2D::setRepeat(bool repeat) {

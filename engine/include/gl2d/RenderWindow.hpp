@@ -335,6 +335,12 @@ public:
 	/**
 	 * @brief Submits a drawable object for rendering.
 	 *
+	 * Quads submitted with a custom shader are batched only within this call: the pending batch is
+	 * flushed both before `drawable` draws and after it returns, so the uniforms it (or the caller,
+	 * just before this) set on that shader are still the ones in effect when the batch's single draw
+	 * call is issued. Quads drawn with the default shader are unaffected and keep batching across
+	 * drawables as before.
+	 *
 	 * @param drawable Object to draw.
 	 * @param states Extra per-draw state (e.g. a custom shader) to draw with; defaults to the
 	 * engine's shared shader.
@@ -423,9 +429,13 @@ public:
 	 * @param color Tint color, multiplied with the texture if one is given.
 	 * @param texture Texture to sample, or an empty pointer for a solid-color quad.
 	 * @param customShader Shader to draw this quad with instead of the shared default; an empty or
-	 * invalid pointer uses the default. A custom shader is drawn immediately outside the quad
-	 * batch, so using one flushes any pending batched quads first. See `RenderStates` for the
-	 * uniform/attribute contract a custom shader must follow.
+	 * invalid pointer uses the default. Quads sharing one custom shader *and* one texture batch
+	 * together the way default-shader ones do -- a different shader or texture flushes the pending
+	 * batch first, the same as a different blend mode -- but only inside a `draw(const Drawable&,
+	 * ...)` call, which brackets the batch so its deferred draw call cannot pick up uniforms set
+	 * after the quads were submitted. Called directly, outside any `draw`, a custom-shader quad
+	 * flushes the pending batch and is drawn immediately instead, before this returns. See
+	 * `RenderStates` for the uniform/attribute contract a custom shader must follow.
 	 * @param blendMode Blend mode to combine this quad's color with the framebuffer; defaults to
 	 * standard alpha blending. A batched quad whose blend mode differs from the one already
 	 * accumulated flushes the pending batch first, same as a texture that doesn't fit in the
@@ -818,7 +828,7 @@ private:
 	void bindDefaultShader();
 
 	/**
-	 * @brief Binds a texture and a custom shader ahead of an immediate (non-batched) draw call.
+	 * @brief Binds a texture and a custom shader ahead of a draw call, batched or immediate.
 	 *
 	 * Binds `texture` (or the white texture if empty/invalid) to unit 0, then binds `customShader`
 	 * and sets its `u_ViewProjection` and `u_Texture` uniforms.
@@ -826,7 +836,7 @@ private:
 	 * @param customShader Custom shader to bind; must be valid.
 	 * @param texture Texture to sample, or an empty pointer to use the white texture.
 	 */
-	void bindCustomShaderForImmediateDraw(const std::shared_ptr<Shader>& customShader,
+	void bindCustomShader(const std::shared_ptr<Shader>& customShader,
 			const std::shared_ptr<Texture2D>& texture);
 
 	/**
@@ -871,10 +881,20 @@ private:
 	void ensurePrimitiveCapacity(uint32_t vertexCount);
 
 	/**
-	 * @brief Binds the default shader, applies the batch's blend mode, uploads the pending quad
-	 * batch and issues its draw call.
+	 * @brief Binds the batch's shader -- the default one, or the custom one every quad in it was
+	 * submitted with -- applies the batch's blend mode, uploads the pending quad batch and issues its
+	 * draw call.
 	 */
 	void flushQuadBatch();
+
+	/**
+	 * @brief Flushes the pending batch only if it is a custom-shader one, leaving a default-shader
+	 * batch to keep accumulating.
+	 *
+	 * Called on both sides of a drawable's own draw -- see `draw(const Drawable&, const
+	 * RenderStates&)` for why a custom-shader batch may not outlive it.
+	 */
+	void flushCustomShaderBatch();
 
 	/**
 	 * @brief Resets the CPU-side quad batch, releasing its texture slots, so new quads can be appended.
@@ -884,15 +904,19 @@ private:
 	/**
 	 * @brief Flushes and restarts the quad batch if the incoming quad doesn't fit in it.
 	 *
-	 * A restarted (or still-empty) batch adopts `blendMode` as the one every quad accumulated
-	 * into it from now on will be drawn with, until the batch is next flushed.
+	 * A restarted (or still-empty) batch adopts `blendMode` and `customShader` as the ones every
+	 * quad accumulated into it from now on will be drawn with, until the batch is next flushed.
 	 *
-	 * @param texture Texture the incoming quad uses, which only costs a slot if the batch doesn't
-	 * already hold it.
+	 * @param texture Texture the incoming quad uses. Under the default shader it only costs a slot if
+	 * the batch doesn't already hold it; under a custom shader the batch holds exactly one texture,
+	 * on unit 0, so a different one flushes it first.
 	 * @param blendMode Blend mode the incoming quad uses, which flushes the batch first if it
 	 * differs from the one already accumulated.
+	 * @param customShader Shader the incoming quad is drawn with, or an empty/invalid pointer for the
+	 * default one; one batch is one draw call, so a different shader flushes it first.
 	 */
-	void nextQuadBatchIfFull(const std::shared_ptr<Texture2D>& texture, const BlendMode& blendMode);
+	void nextQuadBatchIfFull(const std::shared_ptr<Texture2D>& texture, const BlendMode& blendMode,
+			const std::shared_ptr<Shader>& customShader = nullptr);
 
 	/**
 	 * @brief Looks up the slot a texture is already bound to in the current batch.
@@ -982,6 +1006,18 @@ private:
 	/* The blend mode every quad accumulated in the current batch is drawn with; set by
 	 * nextQuadBatchIfFull whenever the batch is (re)started, applied by flushQuadBatch. */
 	BlendMode currentBatchBlendMode;
+
+	/* The custom shader every quad accumulated in the current batch is drawn with, and the single
+	 * texture that batch samples through u_Texture on unit 0 -- both empty while the batch belongs to
+	 * the default shader, which uses the textureSlots array instead. Set by nextQuadBatchIfFull when
+	 * the batch is (re)started, released by startQuadBatch. */
+	std::shared_ptr<Shader> currentBatchShader;
+	std::shared_ptr<Texture2D> currentBatchTexture;
+
+	/* True while a drawable's own draw() runs, which is the only window in which drawQuad may defer a
+	 * custom-shader quad into the batch rather than drawing it immediately -- see draw(const
+	 * Drawable&, const RenderStates&). */
+	bool insideDrawableDraw = false;
 
 	std::array<std::shared_ptr<Texture2D>, MAX_TEXTURE_SLOTS> textureSlots;
 	uint32_t textureSlotIndex;

@@ -3,6 +3,8 @@
 #include "gl2d/RenderStates.hpp"
 #include "gl2d/RenderWindow.hpp"
 
+#include <cassert>
+
 namespace gl2d {
 
 PrimitiveArray::PrimitiveArray(PrimitiveType type) : type(type) {
@@ -33,10 +35,17 @@ void PrimitiveArray::clear() {
 }
 
 Vertex& PrimitiveArray::operator[](std::size_t index) {
+	/* Asserted, not clamped, for the same reason ConvexShape::setPoint is: there is no meaningful
+	 * vertex to return for an out-of-range index, and std::vector/sf::VertexArray make the same
+	 * contract. The assert just makes the documented precondition fail loudly in a debug build. */
+	assert(index < vertices.size());
+
 	return vertices[index];
 }
 
 const Vertex& PrimitiveArray::operator[](std::size_t index) const {
+	assert(index < vertices.size());
+
 	return vertices[index];
 }
 

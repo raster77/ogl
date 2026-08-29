@@ -73,6 +73,14 @@ void PostProcessChain::resize(uint32_t newWidth, uint32_t newHeight) {
 	 * of the time (nothing pending, already the active target). */
 	window.setRenderTarget(*sceneTarget);
 
+	/* ...and then back to the window, *before* the old sceneTarget is freed on the next line: without
+	 * it, RenderWindow::activeRenderView would point into a destroyed RenderTexture until the
+	 * setRenderTarget below re-establishes the new one. Harmless today only because the flush above
+	 * leaves the batch empty, so setView's flushQuadBatch returns without dereferencing it -- an
+	 * invariant nothing states and any future unconditional flush (or an effect added in this window)
+	 * would break. */
+	window.setRenderTarget();
+
 	sceneTarget = std::make_unique<RenderTexture>(width, height);
 	result = sceneTarget->getTexture();
 

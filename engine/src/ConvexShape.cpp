@@ -6,6 +6,7 @@
 #include "gl2d/Vertex.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <limits>
 
@@ -125,11 +126,18 @@ std::size_t ConvexShape::getPointCount() const {
 }
 
 void ConvexShape::setPoint(std::size_t index, const Vec2& point) {
+	/* Asserted rather than clamped, unlike the rest of engine/: an out-of-range index has no sensible
+	 * fallback point to stand in for, and this matches std::vector's and sf::ConvexShape's contract.
+	 * The assert only makes the precondition the Doxygen states fail loudly in a debug build. */
+	assert(index < points.size());
+
 	points[index] = point;
 	verticesDirty = true;
 }
 
 const Vec2& ConvexShape::getPoint(std::size_t index) const {
+	assert(index < points.size());
+
 	return points[index];
 }
 

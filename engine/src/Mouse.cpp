@@ -12,8 +12,14 @@ namespace gl2d {
  * The single source of truth for this direction of the gl2d/GLFW button mapping; the reverse
  * direction lives next to the GLFW callbacks in `RenderWindow.cpp`.
  *
+ * No `default:` label, on purpose: every `Mouse::Button` maps to a real GLFW code, so -Wswitch
+ * (armed as -Werror=switch) is what forces a button added later to be given its mapping here --
+ * exactly as `shaderDataTypeInfo`, `toGlBlendFactor` and `toGlPrimitiveType` rely on it. A
+ * `default:` would instead have such a button silently report the *left* button's state. The
+ * unreachable return past the switch is only there to satisfy the compiler's flow analysis.
+ *
  * @param button Button to translate.
- * @return The matching `GLFW_MOUSE_BUTTON_*` constant.
+ * @return The matching `GLFW_MOUSE_BUTTON_*` constant, or -1 if the button has no mapping.
  */
 static int toGlfwButton(Mouse::Button button) {
 	switch (button) {
@@ -22,8 +28,9 @@ static int toGlfwButton(Mouse::Button button) {
 		case Mouse::Button::Middle: return GLFW_MOUSE_BUTTON_MIDDLE;
 		case Mouse::Button::Extra1: return GLFW_MOUSE_BUTTON_4;
 		case Mouse::Button::Extra2: return GLFW_MOUSE_BUTTON_5;
-		default: return GLFW_MOUSE_BUTTON_LEFT;
 	}
+
+	return -1;
 }
 
 /**
@@ -62,7 +69,12 @@ bool Mouse::isButtonPressed(const RenderWindow& window, Button button) {
 		return false;
 	}
 
-	return glfwGetMouseButton(nativeWindow, toGlfwButton(button)) == GLFW_PRESS;
+	int glfwButton = toGlfwButton(button);
+	if (glfwButton < 0) {
+		return false;
+	}
+
+	return glfwGetMouseButton(nativeWindow, glfwButton) == GLFW_PRESS;
 }
 
 Vec2 Mouse::getPosition(const RenderWindow& window) {

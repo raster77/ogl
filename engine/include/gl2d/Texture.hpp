@@ -19,12 +19,30 @@ namespace gl2d {
 class Texture2D {
 public:
 	/**
-	 * @brief Allocates an empty RGBA texture.
+	 * @brief Pixel format an empty texture is allocated with.
+	 */
+	enum class Format {
+		/** @brief Four 8-bit channels, sampled as they are stored. */
+		RGBA,
+
+		/** @brief One 8-bit channel, sampled as `(1, 1, 1, red)`.
+		 *
+		 * For a texture whose only content is coverage or a distance -- `Font`'s and `SdfFont`'s
+		 * atlases -- where the three color channels would be a constant 255. The GL swizzle makes it
+		 * sample exactly like the expanded RGBA version, so the shared shader's
+		 * `v_Color * texture(...)` multiply still lands the stored value in alpha and takes its color
+		 * from the vertex, for a quarter of the VRAM and a quarter of the `setData` upload. */
+		Alpha
+	};
+
+	/**
+	 * @brief Allocates an empty texture.
 	 *
 	 * @param width Texture width, in texels.
 	 * @param height Texture height, in texels.
+	 * @param format Pixel format; `Format::RGBA` unless the content is a single channel.
 	 */
-	Texture2D(uint32_t width, uint32_t height);
+	Texture2D(uint32_t width, uint32_t height, Format format = Format::RGBA);
 
 	/**
 	 * @brief Loads a texture from an image file (PNG, JPEG, ...) via stb_image.
@@ -69,8 +87,12 @@ public:
 	 * The whole texture is always replaced, so a partial buffer would be read past its end: a size
 	 * that doesn't match is reported on `std::cerr` and the call is ignored.
 	 *
+	 * On a mipmapped texture, the mip chain is regenerated from the new data, so this composes with
+	 * `setMipmapped` in either order.
+	 *
 	 * @param data Pixel data, matching this texture's format and full width/height.
-	 * @param size Data size, in bytes; must be exactly `getWidth() * getHeight() * bytes-per-texel`.
+	 * @param size Data size, in bytes; must be exactly `getWidth() * getHeight() * bytes-per-texel`
+	 * -- one byte per texel for `Format::Alpha`, four for `Format::RGBA`.
 	 */
 	void setData(const void* data, uint32_t size);
 
@@ -87,6 +109,15 @@ public:
 	 * @return Height, in texels.
 	 */
 	uint32_t getHeight() const;
+
+	/**
+	 * @brief Gets this texture's pixel format.
+	 *
+	 * @return `Format::Alpha` for a single-channel texture, `Format::RGBA` otherwise -- including
+	 * every texture loaded from an image file, whatever its channel count, since those are swizzled
+	 * to sample as RGB(A).
+	 */
+	Format getFormat() const;
 
 	/**
 	 * @brief Gets the path this texture was loaded from.
@@ -120,6 +151,33 @@ public:
 	 * @return `true` if smooth (linear filtering), `false` if nearest.
 	 */
 	bool isSmooth() const;
+
+	/**
+	 * @brief Generates mip levels and switches to trilinear filtering when minified.
+	 *
+	 * Plain bilinear (`isSmooth() == true`) only ever samples the base level, so shrinking a texture
+	 * well below its native size under-samples fine detail instead of properly averaging it away --
+	 * visible as thin features (a distance field's thin strokes, `SdfFont`'s reason for calling this)
+	 * coming out fainter or gap-toothed rather than cleanly softened. `true` regenerates the mip chain
+	 * from this texture's *current* data and switches minification to `GL_LINEAR_MIPMAP_LINEAR`
+	 * (or `GL_NEAREST_MIPMAP_NEAREST` if `!isSmooth()`); magnification is unaffected, since a mip
+	 * chain only helps when shrinking. `false` leaves the generated levels in place but stops
+	 * sampling them, reverting minification to plain `isSmooth()` filtering.
+	 *
+	 * Order relative to `setData` and `setSmooth` does not matter: `setData` regenerates the mip
+	 * chain itself on an already-mipmapped texture, and `setSmooth` picks the mip-aware minification
+	 * filter when this is set. A no-op if this texture failed to load.
+	 *
+	 * @param mipmapped `true` to generate and sample mip levels, `false` to stop sampling them.
+	 */
+	void setMipmapped(bool mipmapped);
+
+	/**
+	 * @brief Tells whether this texture samples mip levels when minified.
+	 *
+	 * @return `true` if mipmapped, `false` if not.
+	 */
+	bool isMipmapped() const;
 
 	/**
 	 * @brief Sets whether this texture wraps by repeating instead of clamping to its edge.
@@ -175,9 +233,11 @@ private:
 	uint32_t height;
 	uint32_t internalFormat;
 	uint32_t dataFormat;
+	Format format;
 	std::string path;
 	bool smooth;
 	bool repeated;
+	bool mipmapped = false;
 	bool pixelsFlipped = false;
 };
 

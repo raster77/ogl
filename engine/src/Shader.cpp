@@ -108,20 +108,22 @@ void Shader::unbind() const {
 
 int Shader::getUniformLocation(const std::string& name) {
 	auto cachedLocation = uniformLocationCache.find(name);
-	if (cachedLocation != uniformLocationCache.end()) {
-		return cachedLocation->second;
+	if (cachedLocation == uniformLocationCache.end()) {
+		cachedLocation = uniformLocationCache.emplace(name,
+				CachedUniform{glGetUniformLocation(rendererId, name.c_str()), false}).first;
 	}
 
-	int location = glGetUniformLocation(rendererId, name.c_str());
-	if (location == -1) {
-		/* Reported on the first lookup only -- the cache below makes sure of it -- so a misspelled or
-		 * optimized-out uniform is visible once instead of silently doing nothing every frame. */
+	if (cachedLocation->second.location == -1 && !cachedLocation->second.missReported) {
+		/* Reported on the first setter lookup only -- the flag below makes sure of it -- so a
+		 * misspelled or optimized-out uniform is visible once instead of silently doing nothing every
+		 * frame. The flag, rather than the mere presence of a cache entry, is what makes this survive
+		 * a hasUniform probe on the same name: that one caches the location without reporting. */
 		std::cerr << "[gl2d] uniform \"" << name << "\" not found in this shader; the value is ignored"
 				<< std::endl;
+		cachedLocation->second.missReported = true;
 	}
 
-	uniformLocationCache[name] = location;
-	return location;
+	return cachedLocation->second.location;
 }
 
 /* Every setter binds first: glUniform* writes into the program that is currently bound, not into
@@ -163,13 +165,15 @@ void Shader::setMat4(const std::string& name, const Mat4& matrix) {
 
 bool Shader::hasUniform(const std::string& name) {
 	auto cachedLocation = uniformLocationCache.find(name);
-	if (cachedLocation != uniformLocationCache.end()) {
-		return cachedLocation->second != -1;
+	if (cachedLocation == uniformLocationCache.end()) {
+		/* missReported stays false on purpose: this probe answers its caller, it does not consume the
+		 * one "uniform not found" getUniformLocation owes a later setXxx on this same name (see
+		 * hasUniform's documentation in Shader.hpp). */
+		cachedLocation = uniformLocationCache.emplace(name,
+				CachedUniform{glGetUniformLocation(rendererId, name.c_str()), false}).first;
 	}
 
-	int location = glGetUniformLocation(rendererId, name.c_str());
-	uniformLocationCache[name] = location;
-	return location != -1;
+	return cachedLocation->second.location != -1;
 }
 
 } /* namespace gl2d */

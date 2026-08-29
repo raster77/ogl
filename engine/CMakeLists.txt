@@ -14,13 +14,17 @@ add_library(engine STATIC
     src/RectangleShape.cpp
     src/RenderTexture.cpp
     src/RenderWindow.cpp
+    src/SdfFont.cpp
+    src/SdfText.cpp
     src/Shader.cpp
     src/ShaderEffect.cpp
     src/Sprite.cpp
     src/SpriteSheet.cpp
     src/Text.cpp
     src/Texture.cpp
+    src/Transform.cpp
     src/Transformable.cpp
+    src/Utf8.cpp
     src/VertexArray.cpp
     src/View.cpp
 )

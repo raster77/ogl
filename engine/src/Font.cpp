@@ -44,20 +44,14 @@ Font::Font(const std::string& path) : lineHeight(0.0f), ascent(0.0f) {
 	stbtt_GetScaledFontVMetrics(fontData.data(), 0, BAKED_PIXEL_HEIGHT, &ascent, &descent, &lineGap);
 	lineHeight = ascent - descent + lineGap;
 
-	/* stbtt_BakeFontBitmap fills a single-channel coverage bitmap; expanded here to RGBA (white,
-	 * alpha = coverage) so the shared shader's v_Color * texture(...) multiply lands glyph coverage
-	 * in alpha, matching the GL_SRC_ALPHA/GL_ONE_MINUS_SRC_ALPHA blending every other quad already
-	 * draws with. Kept out of Texture2D, which has no notion of single-channel-as-alpha swizzling. */
-	std::vector<uint8_t> atlasRgba(static_cast<size_t>(ATLAS_SIZE) * ATLAS_SIZE * 4);
-	for (size_t i = 0; i < atlasBitmap.size(); ++i) {
-		atlasRgba[i * 4 + 0] = 255;
-		atlasRgba[i * 4 + 1] = 255;
-		atlasRgba[i * 4 + 2] = 255;
-		atlasRgba[i * 4 + 3] = atlasBitmap[i];
-	}
-
-	texture = std::make_shared<Texture2D>(ATLAS_SIZE, ATLAS_SIZE);
-	texture->setData(atlasRgba.data(), static_cast<uint32_t>(atlasRgba.size()));
+	/* stbtt_BakeFontBitmap fills a single-channel coverage bitmap, uploaded as-is into a
+	 * Format::Alpha texture: it samples as (1, 1, 1, coverage), so the shared shader's
+	 * v_Color * texture(...) multiply lands glyph coverage in alpha and takes the color from the
+	 * vertex, matching the GL_SRC_ALPHA/GL_ONE_MINUS_SRC_ALPHA blending every other quad already
+	 * draws with. Expanding it to opaque-white RGBA here would sample identically for four times the
+	 * VRAM and four times the upload. */
+	texture = std::make_shared<Texture2D>(ATLAS_SIZE, ATLAS_SIZE, Texture2D::Format::Alpha);
+	texture->setData(atlasBitmap.data(), static_cast<uint32_t>(atlasBitmap.size()));
 
 	glyphs.resize(CODEPOINT_COUNT);
 	for (uint32_t i = 0; i < CODEPOINT_COUNT; ++i) {
@@ -78,7 +72,12 @@ bool Font::isValid() const {
 }
 
 const Font::Glyph* Font::getGlyph(char32_t codepoint) const {
-	if (codepoint < FIRST_CODEPOINT || codepoint >= FIRST_CODEPOINT + CODEPOINT_COUNT) {
+	/* Checked against glyphs.size(), not CODEPOINT_COUNT: a font that failed to load returns early
+	 * from the constructor before glyphs.resize(CODEPOINT_COUNT) runs, leaving it empty -- a
+	 * codepoint within [FIRST_CODEPOINT, FIRST_CODEPOINT + CODEPOINT_COUNT) would otherwise index
+	 * past the end of that empty vector. Unreachable through Text::draw, which checks isValid()
+	 * first, but not through a direct call on an invalid Font. */
+	if (codepoint < FIRST_CODEPOINT || codepoint - FIRST_CODEPOINT >= glyphs.size()) {
 		return nullptr;
 	}
 

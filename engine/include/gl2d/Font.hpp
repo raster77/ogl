@@ -14,10 +14,15 @@ namespace gl2d {
 /**
  * @brief A TrueType font, baked into a single texture atlas via stb_truetype, used by `Text`.
  *
- * Only the printable ASCII range (`FIRST_CODEPOINT` to `FIRST_CODEPOINT + CODEPOINT_COUNT - 1`) is
- * baked, at a fixed pixel size (`BAKED_PIXEL_HEIGHT`): `Text::setCharacterSize` reaches any other size
- * by scaling this baked geometry rather than rebaking, so very large character sizes blur like an
- * upscaled bitmap font instead of staying crisp.
+ * Only codepoints `FIRST_CODEPOINT` to `FIRST_CODEPOINT + CODEPOINT_COUNT - 1` are baked, at a
+ * fixed pixel size (`BAKED_PIXEL_HEIGHT`): `Text::setCharacterSize` reaches any other size by
+ * scaling this baked geometry rather than rebaking, so very large character sizes blur like an
+ * upscaled bitmap font instead of staying crisp. That range is printable ASCII plus Latin-1
+ * Supplement (through `U+00FF`/`'ÿ'`), covering accented Western European letters (é, à, ù, ç, ü,
+ * ...) alongside plain ASCII; it wastes a handful of atlas slots on Latin-1's non-printable
+ * `U+0080`-`U+009F` block (baked the same harmless way an unbaked/inkless codepoint like `' '`
+ * already is) rather than special-casing a gap in an otherwise contiguous range. A codepoint outside
+ * it is silently skipped by `Text`, the same as any other unbaked one.
  *
  * The atlas belongs to the OpenGL context that was current when it was baked, and follows the same
  * destruction-order rule as any `Texture2D`: destroy every `Font` before the `RenderWindow` that owns
@@ -28,8 +33,9 @@ public:
 	/** @brief First codepoint baked into the atlas (`' '`). */
 	static constexpr char32_t FIRST_CODEPOINT = 32;
 
-	/** @brief Number of codepoints baked into the atlas, covering printable ASCII up to `'~'`. */
-	static constexpr uint32_t CODEPOINT_COUNT = 95;
+	/** @brief Number of codepoints baked into the atlas: printable ASCII plus Latin-1 Supplement, up
+	 * to and including `U+00FF`/`'ÿ'`. */
+	static constexpr uint32_t CODEPOINT_COUNT = 224;
 
 	/**
 	 * @brief Pixel height glyphs are baked at.
@@ -63,7 +69,7 @@ public:
 	};
 
 	/**
-	 * @brief Loads a TrueType font and bakes its printable ASCII range into an atlas texture.
+	 * @brief Loads a TrueType font and bakes its printable ASCII/Latin-1 range into an atlas texture.
 	 *
 	 * On failure -- an unreadable file, or glyphs that don't fit `ATLAS_SIZE` -- an error is logged
 	 * to `std::cerr` and the font is left invalid (see `isValid`).
@@ -85,7 +91,7 @@ public:
 	 *
 	 * @param codepoint Unicode codepoint to look up.
 	 * @return The glyph's metrics and atlas placement, or `nullptr` if the codepoint falls outside
-	 * the baked printable ASCII range.
+	 * the baked codepoint range.
 	 */
 	const Glyph* getGlyph(char32_t codepoint) const;
 

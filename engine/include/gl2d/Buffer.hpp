@@ -63,10 +63,19 @@ uint32_t shaderDataTypeSize(ShaderDataType type);
  * @brief Describes one vertex attribute within a `BufferLayout`.
  */
 struct BufferElement {
+	/** @brief Attribute name, for readability (matched to shader inputs by location, not by name). */
 	std::string name;
+
+	/** @brief Attribute's scalar/vector type. */
 	ShaderDataType type;
+
+	/** @brief Size of this attribute, in bytes (`shaderDataTypeSize(type)`). */
 	uint32_t size;
+
+	/** @brief Byte offset of this attribute within one vertex, computed by `BufferLayout`. */
 	std::size_t offset;
+
+	/** @brief Whether integer types should be normalized to [0, 1]/[-1, 1] by the GPU. */
 	bool normalized;
 
 	/**

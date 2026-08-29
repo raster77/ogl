@@ -18,8 +18,9 @@ namespace gl2d {
  * `getLocalBounds`); combine with `Transformable::setOrigin` to rotate or scale around a different
  * pivot, e.g. its center.
  *
- * Only codepoints in the font's baked printable ASCII range render; `'\n'` starts a new line, and
- * any other unsupported codepoint is silently skipped.
+ * Only codepoints in the font's baked range render (`Font::FIRST_CODEPOINT`/`CODEPOINT_COUNT`,
+ * printable ASCII plus Latin-1 Supplement); `'\n'` starts a new line, and any other unsupported
+ * codepoint is silently skipped.
  */
 class Text : public Drawable, public Transformable {
 public:
@@ -32,9 +33,9 @@ public:
 	 * @brief Builds a text from a UTF-8 encoded string.
 	 *
 	 * A convenience over the `std::u32string` overload: `string` is decoded as UTF-8 into Unicode
-	 * codepoints first. A `Font` only bakes printable ASCII, so any decoded codepoint outside that
-	 * range still renders nothing (see the class-level note), but it is decoded correctly rather
-	 * than silently mangled.
+	 * codepoints first. A `Font` only bakes a fixed codepoint range, so any decoded codepoint outside
+	 * it still renders nothing (see the class-level note), but it is decoded correctly rather than
+	 * silently mangled.
 	 *
 	 * @param font Font to render with.
 	 * @param string UTF-8 encoded string to display.

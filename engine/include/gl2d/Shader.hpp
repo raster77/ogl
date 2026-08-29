@@ -125,8 +125,9 @@ public:
 	 * `getUniformLocation` (used by every `setXxx` above) logs a missing uniform on its first lookup,
 	 * which is the right default for a required uniform but would fire on every shader that simply
 	 * doesn't use an *optional* one (e.g. `ShaderEffect`'s `u_TexelSize`). This resolves the same way,
-	 * silently, and feeds the same cache -- so it also makes a later misspelled `setXxx` call on this
-	 * exact name silently do nothing, the trade-off for not logging here.
+	 * silently, and feeds the same cache -- but only the location, not the "already reported" flag, so
+	 * probing a name here does not swallow the one diagnostic a later `setXxx` on that same
+	 * (possibly misspelled) name still owes its caller.
 	 *
 	 * @param name Uniform name, as declared in the GLSL source.
 	 * @return `true` if the uniform is declared and not optimized out.
@@ -144,16 +145,28 @@ private:
 	static uint32_t compileStage(uint32_t stageType, const std::string& source);
 
 	/**
-	 * @brief Resolves a uniform's location, caching the result.
+	 * @brief Resolves a uniform's location, caching the result and logging a miss once.
 	 *
 	 * @param name Uniform name, as declared in the GLSL source.
 	 * @return The uniform's location, or -1 if it doesn't exist.
 	 */
 	int getUniformLocation(const std::string& name);
 
+	/**
+	 * @brief One cached uniform location, plus whether its absence has already been logged.
+	 *
+	 * The flag is what keeps `hasUniform`'s silent probe and `getUniformLocation`'s log-once
+	 * diagnostic independent while both share this one cache: a probe fills in `location` and leaves
+	 * `missReported` false, so the first `setXxx` on a missing name still reports it.
+	 */
+	struct CachedUniform {
+		int location;
+		bool missReported;
+	};
+
 	uint32_t rendererId;
 	bool valid;
-	std::unordered_map<std::string, int> uniformLocationCache;
+	std::unordered_map<std::string, CachedUniform> uniformLocationCache;
 };
 
 } /* namespace gl2d */
