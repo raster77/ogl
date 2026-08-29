@@ -1,5 +1,7 @@
 add_library(engine STATIC
     src/AnimatedSprite.cpp
+    src/BloomEffect.cpp
+    src/BlurEffect.cpp
     src/Buffer.cpp
     src/CircleShape.cpp
     src/Clock.cpp
@@ -10,6 +12,7 @@ add_library(engine STATIC
     src/Math.cpp
     src/Mouse.cpp
     src/PostProcessChain.cpp
+    src/PostProcessEffect.cpp
     src/PrimitiveArray.cpp
     src/RectangleShape.cpp
     src/RenderTexture.cpp

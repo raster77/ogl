@@ -3,6 +3,8 @@
 
 #include "gl2d/AnimatedSprite.hpp"
 #include "gl2d/BlendMode.hpp"
+#include "gl2d/BloomEffect.hpp"
+#include "gl2d/BlurEffect.hpp"
 #include "gl2d/CircleShape.hpp"
 #include "gl2d/Clock.hpp"
 #include "gl2d/Color.hpp"
