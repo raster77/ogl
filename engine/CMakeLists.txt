@@ -7,6 +7,7 @@ add_library(engine STATIC
     src/Clock.cpp
     src/ConvexShape.cpp
     src/Color.cpp
+    src/Easing.cpp
     src/Font.cpp
     src/Keyboard.cpp
     src/Math.cpp

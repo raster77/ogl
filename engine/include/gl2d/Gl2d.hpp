@@ -10,6 +10,7 @@
 #include "gl2d/Color.hpp"
 #include "gl2d/ConvexShape.hpp"
 #include "gl2d/Drawable.hpp"
+#include "gl2d/Easing.hpp"
 #include "gl2d/Event.hpp"
 #include "gl2d/Font.hpp"
 #include "gl2d/Keyboard.hpp"
@@ -35,6 +36,7 @@
 #include "gl2d/Time.hpp"
 #include "gl2d/Transform.hpp"
 #include "gl2d/Transformable.hpp"
+#include "gl2d/Tween.hpp"
 #include "gl2d/Vertex.hpp"
 #include "gl2d/View.hpp"
 
