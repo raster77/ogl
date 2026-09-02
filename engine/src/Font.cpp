@@ -7,7 +7,7 @@
 
 namespace gl2d {
 
-Font::Font(const std::string& path) : lineHeight(0.0f), ascent(0.0f) {
+Font::Font(const std::string& path) : lineHeight(0.0f), ascent(0.0f), descent(0.0f) {
 	std::ifstream file(path, std::ios::binary | std::ios::ate);
 	if (!file) {
 		std::cerr << "[gl2d] failed to open font: " << path << std::endl;
@@ -39,7 +39,6 @@ Font::Font(const std::string& path) : lineHeight(0.0f), ascent(0.0f) {
 		return;
 	}
 
-	float descent = 0.0f;
 	float lineGap = 0.0f;
 	stbtt_GetScaledFontVMetrics(fontData.data(), 0, BAKED_PIXEL_HEIGHT, &ascent, &descent, &lineGap);
 	lineHeight = ascent - descent + lineGap;
@@ -94,6 +93,10 @@ float Font::getLineHeight() const {
 
 float Font::getAscent() const {
 	return ascent;
+}
+
+float Font::getDescent() const {
+	return descent;
 }
 
 } /* namespace gl2d */

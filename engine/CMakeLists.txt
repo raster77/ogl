@@ -3,6 +3,8 @@ add_library(engine STATIC
     src/BloomEffect.cpp
     src/BlurEffect.cpp
     src/Buffer.cpp
+    src/Canvas.cpp
+    src/CanvasGradient.cpp
     src/CircleShape.cpp
     src/Clock.cpp
     src/ConvexShape.cpp

@@ -1,0 +1,2352 @@
+#include "gl2d/Canvas.hpp"
+
+#include "gl2d/BlendMode.hpp"
+#include "gl2d/PrimitiveArray.hpp"
+#include "gl2d/RenderWindow.hpp"
+#include "gl2d/Utf8.hpp"
+#include "gl2d/Vertex.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace gl2d {
+
+namespace {
+
+/**
+ * @brief Ceiling on the subdivisions per edge a gradient-filled/stroked triangle is cut into --
+ * the resolution a single triangle (a plain `fillRect`, or a `fill()`/`stroke()` whose path is
+ * just one triangle/quad) gets. See `gradientSubdivisionsFor` for how a shape already broken into
+ * many base triangles or segments (an `arc`-approximated circle, a sampled curve) gets fewer
+ * subdivisions per piece instead of this ceiling applied to each of them.
+ */
+constexpr uint32_t GRADIENT_MESH_RESOLUTION = 16;
+
+/**
+ * @brief Chooses how finely one gradient-filled/stroked triangle is subdivided, scaled down from
+ * `GRADIENT_MESH_RESOLUTION` by how many base triangles the shape it belongs to already has.
+ *
+ * Without this, a gradient applied to a finely-sampled path -- `arc`'s ~90-triangle fan for a full
+ * circle, a `stroke()`'d curve's many short segments -- would re-tessellate *every one* of those
+ * already-thin triangles at the full resolution, multiplying an already fine mesh by
+ * `GRADIENT_MESH_RESOLUTION`² on top of what `buildArcPoints`/`bezierSegmentCount` already spent:
+ * tens of thousands of vertices rebuilt on the CPU every single frame for one circle, a real
+ * stutter rather than just a wasted draw call. Scaling by `1/sqrt(baseTriangleCount)` keeps the
+ * total output triangle count roughly constant (about `2 * GRADIENT_MESH_RESOLUTION²`) regardless
+ * of how many base triangles the shape has, while a shape that's already just one or two triangles
+ * (the common case: a `fillRect`, a `fill()`'d convex path with few points) still gets the full
+ * resolution, since it has no other triangles to lean on for the gradient's own smoothness.
+ *
+ * @param baseTriangleCount Number of triangles the shape has before any gradient subdivision -- a
+ * `fill()`'s fan triangle count, or a `stroke()`'s segment count times 2.
+ * @return Subdivisions per triangle edge, clamped to `[1, GRADIENT_MESH_RESOLUTION]`.
+ */
+uint32_t gradientSubdivisionsFor(std::size_t baseTriangleCount) {
+	if (baseTriangleCount == 0) {
+		return 1;
+	}
+
+	constexpr float REFERENCE_TRIANGLE_COUNT = 2.0f;
+	float scaled = static_cast<float>(GRADIENT_MESH_RESOLUTION)
+			* std::sqrt(REFERENCE_TRIANGLE_COUNT / static_cast<float>(baseTriangleCount));
+	return std::clamp(static_cast<uint32_t>(scaled + 0.5f), 1u, GRADIENT_MESH_RESOLUTION);
+}
+
+/**
+ * @brief Unit-length direction from `from` to `to`, or the zero vector if the two coincide.
+ *
+ * @param from Segment start.
+ * @param to Segment end.
+ * @return The segment's unit direction.
+ */
+Vec2 direction(const Vec2& from, const Vec2& to) {
+	Vec2 delta = to - from;
+	float length = std::sqrt(delta.x * delta.x + delta.y * delta.y);
+	if (length == 0.0f) {
+		return Vec2();
+	}
+
+	return Vec2(delta.x / length, delta.y / length);
+}
+
+/**
+ * @brief Maps a `CompositeOperation` onto the `BlendMode` factor pair it's built on -- see
+ * `Canvas`'s class documentation for why only these seven of the real API's ~26 named modes are
+ * representable this way.
+ *
+ * Four of the seven only come out right on a source whose RGB has already been multiplied by its
+ * own alpha; `expectsPremultipliedSource` names them, and `premultiplied`/`premultiplyVertices`
+ * are what every draw path runs its colors through before submitting. See that function for why.
+ *
+ * `Multiply` does not reuse `BlendMode::MULTIPLY` (`src * dst`, destination factor `Zero`): that
+ * preset drops the destination entirely, so a source that is only partly opaque still darkens at
+ * full strength. The real API's `multiply` is `(1 - a) * dst + a * src * dst`, which is the
+ * destination factor `OneMinusSrcAlpha` below, against a premultiplied source. Its alpha channel
+ * needs its own factors -- a separable blend mode composites its *alpha* source-over, `a + ad *
+ * (1 - a)`, which `DstColor` would not give -- hence the six-argument constructor there and the
+ * two-argument one everywhere else, where the color factors already happen to produce it.
+ *
+ * @param op Composite operation to map.
+ * @return The equivalent blend mode.
+ */
+BlendMode blendModeFor(CompositeOperation op) {
+	/* Deliberately no default label: -Wswitch flags any CompositeOperation added later without an
+	 * entry here, the same convention Buffer.cpp's shaderDataTypeInfo uses. */
+	switch (op) {
+	case CompositeOperation::SourceOver:
+		return BlendMode::ALPHA;
+	case CompositeOperation::DestinationOver:
+		return BlendMode(BlendMode::Factor::OneMinusDstAlpha, BlendMode::Factor::One);
+	case CompositeOperation::Lighter:
+		return BlendMode::ADD;
+	case CompositeOperation::Copy:
+		return BlendMode::NONE;
+	case CompositeOperation::Xor:
+		return BlendMode(BlendMode::Factor::OneMinusDstAlpha, BlendMode::Factor::OneMinusSrcAlpha);
+	case CompositeOperation::Multiply:
+		return BlendMode(BlendMode::Factor::DstColor, BlendMode::Factor::OneMinusSrcAlpha,
+				BlendMode::Equation::Add, BlendMode::Factor::One,
+				BlendMode::Factor::OneMinusSrcAlpha, BlendMode::Equation::Add);
+	case CompositeOperation::Screen:
+		return BlendMode(BlendMode::Factor::OneMinusDstColor, BlendMode::Factor::One);
+	}
+
+	return BlendMode::ALPHA;
+}
+
+/**
+ * @brief Tells whether a composite operation's blend factors expect a source whose RGB has already
+ * been multiplied by its own alpha.
+ *
+ * The engine's pipeline is straight-alpha end to end (`RenderWindow`'s `writeVertexColor` copies
+ * `r`/`g`/`b`/`a` through untouched, and no shader premultiplies), which `SourceOver` and `Lighter`
+ * are fine with: their `SrcAlpha` source factor applies the alpha in the blender itself. The other
+ * four have no `SrcAlpha` factor to spare -- it is already spent on `OneMinusDstAlpha`,
+ * `OneMinusDstColor` or `DstColor` -- so the alpha has to be folded into the color *before* the
+ * blender sees it, or it is simply dropped: without this, `setGlobalAlpha(0)` followed by a
+ * `Multiply`/`Screen`/`DestinationOver` draw still paints at full strength.
+ *
+ * `Copy` is left out on purpose. It overwrites the destination outright, which is exactly what the
+ * real API's `"copy"` does with a partly transparent source too, so there is nothing to fold in.
+ *
+ * @param op Composite operation to test.
+ * @return `true` if colors drawn under `op` must go through `premultiplied` first.
+ */
+bool expectsPremultipliedSource(CompositeOperation op) {
+	/* Deliberately no default label -- see blendModeFor. */
+	switch (op) {
+	case CompositeOperation::SourceOver:
+	case CompositeOperation::Lighter:
+	case CompositeOperation::Copy:
+		return false;
+	case CompositeOperation::DestinationOver:
+	case CompositeOperation::Xor:
+	case CompositeOperation::Multiply:
+	case CompositeOperation::Screen:
+		return true;
+	}
+
+	return false;
+}
+
+/**
+ * @brief Multiplies a color's RGB by its own alpha, leaving the alpha channel alone.
+ *
+ * @param color Color to premultiply.
+ * @return The premultiplied color; unchanged for a fully opaque one.
+ */
+Color premultiplied(const Color& color) {
+	float alpha = static_cast<float>(color.a) / 255.0f;
+	return Color(static_cast<uint8_t>(static_cast<float>(color.r) * alpha),
+			static_cast<uint8_t>(static_cast<float>(color.g) * alpha),
+			static_cast<uint8_t>(static_cast<float>(color.b) * alpha), color.a);
+}
+
+/**
+ * @brief Premultiplies a whole vertex run in place, the counterpart of `premultiplied` for the
+ * paths that build geometry rather than hand `RenderWindow` a single fill color.
+ *
+ * Run over the *assembled* vertices rather than at each color's construction, which is what makes
+ * the antialiasing feather come out right for free: its outer edge is written as the boundary color
+ * with a zero alpha (`appendFeatherQuad`), and premultiplying that gives `(0, 0, 0, 0)` -- the only
+ * spelling of "transparent" the GPU can interpolate towards correctly once the rest of the run is
+ * premultiplied. Feathering to `(r, g, b, 0)` instead would have the interpolated midpoint carry
+ * full-strength color at half alpha, which under `Screen` or `Multiply` is a visible band.
+ *
+ * @param vertices Vertices to premultiply, modified in place.
+ */
+void premultiplyVertices(std::vector<Vertex>& vertices) {
+	for (Vertex& vertex : vertices) {
+		vertex.color = premultiplied(vertex.color);
+	}
+}
+
+/**
+ * @brief X offset from a `TextAlign` anchor to the string's left edge -- what `fillText` adds to
+ * its caller-given `x` before laying glyphs out left-to-right as it always has.
+ *
+ * @param align Current text alignment.
+ * @param width String's advance width, from `Canvas::measureText`; ignored for `TextAlign::Left`.
+ * @return The offset, always `<= 0` since every alignment anchors at or right of the left edge.
+ */
+float textAlignOffset(TextAlign align, float width) {
+	/* Deliberately no default label -- see blendModeFor. */
+	switch (align) {
+	case TextAlign::Left:
+		return 0.0f;
+	case TextAlign::Center:
+		return -width * 0.5f;
+	case TextAlign::Right:
+		return -width;
+	}
+
+	return 0.0f;
+}
+
+/**
+ * @brief Y offset from a `TextBaseline` anchor to the alphabetic baseline -- what `fillText` adds
+ * to its caller-given `y` before laying glyphs out relative to the baseline as it always has.
+ *
+ * @param baseline Current text baseline.
+ * @param font Font metrics are read from; ignored for `TextBaseline::Alphabetic`.
+ * @param scale Scale from the font's baked pixel height to the current character size, the same
+ * factor every other font metric in this file is multiplied by.
+ * @return The offset, in local units.
+ */
+float textBaselineOffset(TextBaseline baseline, const Font& font, float scale) {
+	/* Deliberately no default label -- see blendModeFor. */
+	switch (baseline) {
+	case TextBaseline::Alphabetic:
+		return 0.0f;
+	case TextBaseline::Top:
+		return font.getAscent() * scale;
+	case TextBaseline::Middle:
+		return (font.getAscent() + font.getDescent()) * 0.5f * scale;
+	case TextBaseline::Bottom:
+		return font.getDescent() * scale;
+	}
+
+	return 0.0f;
+}
+
+/**
+ * @brief Width, in screen pixels, that fill/stroke boundaries are feathered by for
+ * antialiasing -- enough to cover one pixel of coverage falloff without visibly softening the
+ * shape.
+ */
+constexpr float ANTIALIAS_FEATHER_PIXELS = 1.0f;
+
+/**
+ * @brief Converts the fixed pixel-space antialiasing feather width into the caller's local
+ * coordinate system, from a transform's average 2D scale.
+ *
+ * Every fill/stroke boundary is feathered by extruding it outward by this many local units and
+ * fading the extruded edge's alpha to zero, so the softened band measures about one device pixel
+ * wide on screen regardless of how the current transform has scaled the shape -- `Canvas`'s
+ * transform doesn't carry the active `View`, so this is an approximation good enough for the
+ * common case of the default, 1:1-pixel view, the same simplification the gradient mesh
+ * subdivision elsewhere in this file makes.
+ *
+ * @param transform Transform the feathered geometry will be drawn through.
+ * @return Feather width in local units; `0` for a degenerate (near-zero scale) transform, which
+ * callers treat as "skip antialiasing" rather than dividing by near-zero.
+ */
+float antialiasFeatherWidth(const Mat4& transform) {
+	const float* m = transform.getData();
+	float scaleX = std::sqrt(m[0] * m[0] + m[1] * m[1]);
+	float scaleY = std::sqrt(m[4] * m[4] + m[5] * m[5]);
+	float scale = (scaleX + scaleY) * 0.5f;
+	if (scale < 1e-6f) {
+		return 0.0f;
+	}
+
+	return ANTIALIAS_FEATHER_PIXELS / scale;
+}
+
+/**
+ * @brief Samples a flat color or a gradient at a point, the same per-vertex choice
+ * `appendStrokeTriangle`/`appendGradientTriangle` make, but as a plain color rather than a
+ * `Vertex` -- what an antialiasing feather triangle needs to pick a starting color for its fade
+ * to transparent.
+ *
+ * @param point Point to sample, local space; ignored when `gradient` is empty.
+ * @param color Color to return when `gradient` is empty; expected to already carry
+ * `globalAlpha` (see `Canvas::withAlpha`), matching every flat-color path in this file.
+ * @param gradient Gradient to sample instead of `color`, or an empty pointer for a flat color.
+ * @param globalAlpha Opacity the gradient-sampled color's alpha is scaled by; ignored when
+ * `gradient` is empty.
+ * @return The color to feather from at `point`.
+ */
+Color sampleColorAt(const Vec2& point, const Color& color, const CanvasGradient* gradient,
+		float globalAlpha) {
+	if (!gradient) {
+		return color;
+	}
+
+	Color sampled = gradient->sample(point);
+	return Color(sampled.r, sampled.g, sampled.b,
+			static_cast<uint8_t>(static_cast<float>(sampled.a) * globalAlpha));
+}
+
+/**
+ * @brief Appends one antialiasing feather quad: a thin strip along a boundary edge, opaque at
+ * the edge itself and fading to fully transparent along its extruded outer edge.
+ *
+ * The shared building block every antialiased boundary in this file -- a fill's silhouette, a
+ * stroke segment's two long edges, a join's outer or inner corner -- goes through, so the fade
+ * is built the same way everywhere.
+ *
+ * @param inner0 First boundary point, drawn opaque.
+ * @param inner1 Second boundary point, drawn opaque.
+ * @param outer0 `inner0` extruded away from the shape by the feather width.
+ * @param outer1 `inner1` extruded away from the shape by the feather width.
+ * @param color0 Color at `inner0`; `outer0` gets the same color with zero alpha.
+ * @param color1 Color at `inner1`; `outer1` gets the same color with zero alpha.
+ * @param out Destination vector the two triangles are appended to.
+ */
+void appendFeatherQuad(const Vec2& inner0, const Vec2& inner1, const Vec2& outer0,
+		const Vec2& outer1, const Color& color0, const Color& color1, std::vector<Vertex>& out) {
+	Color transparent0(color0.r, color0.g, color0.b, 0);
+	Color transparent1(color1.r, color1.g, color1.b, 0);
+
+	out.emplace_back(inner0, color0);
+	out.emplace_back(inner1, color1);
+	out.emplace_back(outer1, transparent1);
+
+	out.emplace_back(inner0, color0);
+	out.emplace_back(outer1, transparent1);
+	out.emplace_back(outer0, transparent0);
+}
+
+/**
+ * @brief Signed area of a closed polygon via the shoelace formula, twice the true area with sign
+ * encoding winding direction -- used to compare two subpaths' relative winding
+ * (`classifySubpathsForFill`'s nonzero rule), to force a consistent orientation before
+ * triangulating (`buildRing`), and to pick each edge's outward side in
+ * `appendPolygonAntialiasing`, never as an actual area measurement.
+ *
+ * @param points Polygon points, treated as closed regardless of the source subpath's own `closed`
+ * flag, matching `fill()`.
+ * @return Twice the signed area; `0` for fewer than 3 points.
+ */
+float polygonSignedArea(const std::vector<Vec2>& points) {
+	float area = 0.0f;
+	for (std::size_t i = 0; i < points.size(); ++i) {
+		const Vec2& a = points[i];
+		const Vec2& b = points[(i + 1) % points.size()];
+		area += a.x * b.y - b.x * a.y;
+	}
+	return area;
+}
+
+/**
+ * @brief Feathers a simple polygon's boundary for antialiasing.
+ *
+ * Each edge gets one `appendFeatherQuad`, extruded away from the polygon's interior (or, for a
+ * hole, into it -- see `extrudeInward`). Which side that is comes from the polygon's own **winding
+ * direction**, not from where its centroid falls: for a contour wound so that `polygonSignedArea`
+ * is positive, the interior lies to the left of every directed edge, so the outward normal of the
+ * edge `p0 -> p1` is `(dir.y, -dir.x)`, and the mirror of that for a negative area. The relation is
+ * purely algebraic -- the shoelace sign and the "left" side flip together -- so it holds whichever
+ * way the coordinate system's Y axis points, and it is exact for *any* simple contour, concave
+ * included.
+ *
+ * That matters because a centroid-based test (the obvious alternative: extrude away from the
+ * average of the points) is wrong exactly where `fill()` needs it most. The arithmetic centroid of
+ * a U, a C or a tightly-closed L falls *inside the notch*, which is outside the polygon, so every
+ * edge bordering that notch gets an inverted normal: instead of softening the boundary, the feather
+ * lands on top of the fill as a translucent band, eroding the edge rather than smoothing it. The
+ * winding test costs one extra pass over the points -- less than the centroid it replaces, which
+ * needed one pass plus a dot product per edge.
+ *
+ * @param points Polygon points, in order, treated as closed regardless of the source subpath's
+ * own `closed` flag -- matching `fill()` always treating every subpath as closed.
+ * @param color Color written to the boundary when `gradient` is empty; ignored otherwise.
+ * @param gradient Gradient to sample the boundary from instead of `color`, or an empty pointer.
+ * @param globalAlpha Opacity every gradient-sampled color is scaled by; ignored for a flat fill.
+ * @param featherWidth Feather width in local units, from `antialiasFeatherWidth`; `0` (or fewer
+ * than 3 points) skips antialiasing entirely.
+ * @param extrudeInward `true` to extrude the feather into the polygon's own interior instead of
+ * away from it -- for a subpath `fill()`'s classification found to be a hole, whose filled triangles
+ * lie outside its boundary rather than inside, so the transparent side of its feather is the
+ * interior. Reads off the same winding, so it is correct for a hole wound either way, which
+ * `FillRule::EvenOdd` allows.
+ * @param out Destination vector the feather triangles are appended to.
+ */
+void appendPolygonAntialiasing(const std::vector<Vec2>& points, const Color& color,
+		const CanvasGradient* gradient, float globalAlpha, float featherWidth, bool extrudeInward,
+		std::vector<Vertex>& out) {
+	if (points.size() < 3 || featherWidth <= 0.0f) {
+		return;
+	}
+
+	/* A zero signed area means a fully degenerate contour (every point collinear, or the polygon
+	 * folded exactly onto itself): it encloses nothing, so there is no "outward" to feather towards
+	 * and nothing on screen to soften. */
+	float area = polygonSignedArea(points);
+	if (area == 0.0f) {
+		return;
+	}
+
+	bool outwardIsRightOfEdge = (area > 0.0f) != extrudeInward;
+
+	for (std::size_t i = 0; i < points.size(); ++i) {
+		const Vec2& p0 = points[i];
+		const Vec2& p1 = points[(i + 1) % points.size()];
+
+		Vec2 edgeDir = direction(p0, p1);
+		if (edgeDir.x == 0.0f && edgeDir.y == 0.0f) {
+			continue;
+		}
+
+		Vec2 normal = outwardIsRightOfEdge ? Vec2(edgeDir.y, -edgeDir.x)
+				: Vec2(-edgeDir.y, edgeDir.x);
+
+		Vec2 offset = normal * featherWidth;
+		appendFeatherQuad(p0, p1, p0 + offset, p1 + offset,
+				sampleColorAt(p0, color, gradient, globalAlpha),
+				sampleColorAt(p1, color, gradient, globalAlpha), out);
+	}
+}
+
+/**
+ * @brief Samples an elliptical arc into a point list, following the real Canvas API's `ellipse`
+ * sweep rules -- `arc`'s circular case is just this with `radiusX == radiusY` and no rotation, see
+ * `Canvas::arc`.
+ *
+ * @param x Ellipse center's X coordinate.
+ * @param y Ellipse center's Y coordinate.
+ * @param radiusX Ellipse radius along its own (unrotated) X axis.
+ * @param radiusY Ellipse radius along its own (unrotated) Y axis.
+ * @param rotation Ellipse's rotation, in radians, applied to every sampled point around the center.
+ * @param startAngle Starting angle, in radians, measured from the ellipse's own (rotated) positive
+ * X axis.
+ * @param endAngle Ending angle, in radians.
+ * @param counterclockwise `true` to sweep the decreasing-angle way.
+ * @return Points along the arc, from `startAngle` to `endAngle` inclusive.
+ */
+std::vector<Vec2> buildEllipseArcPoints(float x, float y, float radiusX, float radiusY,
+		float rotation, float startAngle, float endAngle, bool counterclockwise) {
+	float rawDelta = endAngle - startAngle;
+
+	/* A raw span of a full turn or more means "the whole circle", which a plain fmod would collapse
+	 * to zero -- e.g. arc(x, y, r, 0, 2*PI) must sweep the entire circle, not draw nothing. */
+	float delta;
+	if (!counterclockwise) {
+		delta = (std::abs(rawDelta) >= 2.0f * PI) ? 2.0f * PI : std::fmod(rawDelta, 2.0f * PI);
+		if (delta < 0.0f) {
+			delta += 2.0f * PI;
+		}
+	} else {
+		delta = (std::abs(rawDelta) >= 2.0f * PI) ? -2.0f * PI : std::fmod(rawDelta, 2.0f * PI);
+		if (delta > 0.0f) {
+			delta -= 2.0f * PI;
+		}
+	}
+
+	/* One segment per 4 degrees of sweep, so a small arc isn't over-tessellated and a large one
+	 * still reads as smooth; clamped so a degenerate or huge radius can't allocate unreasonably. */
+	uint32_t segments = std::clamp(
+			static_cast<uint32_t>(std::abs(delta) / toRadians(4.0f)) + 1, 1u, 256u);
+
+	float cosRotation = std::cos(rotation);
+	float sinRotation = std::sin(rotation);
+
+	std::vector<Vec2> points;
+	points.reserve(segments + 1);
+	for (uint32_t i = 0; i <= segments; ++i) {
+		float angle = startAngle + delta * (static_cast<float>(i) / static_cast<float>(segments));
+		float localX = radiusX * std::cos(angle);
+		float localY = radiusY * std::sin(angle);
+		points.emplace_back(x + localX * cosRotation - localY * sinRotation,
+				y + localX * sinRotation + localY * cosRotation);
+	}
+
+	return points;
+}
+
+/**
+ * @brief Subdivides a triangle into a uniform barycentric grid and samples a gradient at each
+ * resulting vertex, so the GPU's per-vertex color interpolation approximates the gradient across
+ * the whole triangle instead of just its 3 corners. See `CanvasGradient`'s class documentation for
+ * why this is only an approximation, and `GRADIENT_MESH_RESOLUTION` for the fixed subdivision this
+ * file uses.
+ *
+ * @param p0 First corner, local space.
+ * @param p1 Second corner.
+ * @param p2 Third corner.
+ * @param gradient Gradient to sample.
+ * @param globalAlpha Opacity every sampled color is scaled by.
+ * @param subdivisions Subdivisions per edge, from `gradientSubdivisionsFor`; 1 leaves the triangle
+ * whole (just its 3 corners sampled).
+ * @param out Destination vector the resulting triangle list is appended to.
+ */
+void appendGradientTriangle(const Vec2& p0, const Vec2& p1, const Vec2& p2,
+		const CanvasGradient& gradient, float globalAlpha, uint32_t subdivisions,
+		std::vector<Vertex>& out) {
+	auto sampleVertex = [&](const Vec2& point) {
+		Color color = gradient.sample(point);
+		return Vertex(point, Color(color.r, color.g, color.b,
+				static_cast<uint8_t>(static_cast<float>(color.a) * globalAlpha)));
+	};
+
+	/* Point (i, j) of the triangle's grid: row i (0..subdivisions) holds i+1 points interpolated
+	 * between the p0->p1 edge and the p0->p2 edge, both at parameter i/subdivisions -- the standard
+	 * "triangle grid" tessellation, with row 0 collapsed to p0 and row `subdivisions` running along
+	 * the p1->p2 edge. Computed on demand rather than materialized into a vector of rows: this runs
+	 * once per triangle of every gradient-filled shape, every frame, and holding the grid cost one
+	 * heap allocation per row (up to 18 per triangle) to save the handful of multiply-adds below --
+	 * themselves far cheaper than the gradient sample each point is about to feed. */
+	auto gridPoint = [&](uint32_t i, uint32_t j) {
+		float u = static_cast<float>(i) / static_cast<float>(subdivisions);
+		Vec2 left = p0 + (p1 - p0) * u;
+		Vec2 right = p0 + (p2 - p0) * u;
+		float v = i == 0 ? 0.0f : static_cast<float>(j) / static_cast<float>(i);
+		return left + (right - left) * v;
+	};
+
+	out.reserve(out.size() + subdivisions * subdivisions * 3);
+	for (uint32_t i = 1; i <= subdivisions; ++i) {
+		for (uint32_t j = 0; j < i; ++j) {
+			out.push_back(sampleVertex(gridPoint(i - 1, j)));
+			out.push_back(sampleVertex(gridPoint(i, j)));
+			out.push_back(sampleVertex(gridPoint(i, j + 1)));
+
+			if (j + 1 < i) {
+				out.push_back(sampleVertex(gridPoint(i - 1, j)));
+				out.push_back(sampleVertex(gridPoint(i, j + 1)));
+				out.push_back(sampleVertex(gridPoint(i - 1, j + 1)));
+			}
+		}
+	}
+}
+
+/**
+ * @brief Appends one triangle to a stroke's vertex list, flat-colored or gradient-sampled.
+ *
+ * The shared building block every stroke triangle -- a segment quad's two halves, and a join's
+ * bevel/miter/round-fan triangles -- goes through, so all of them sample a gradient the same way.
+ *
+ * @param a First corner.
+ * @param b Second corner.
+ * @param c Third corner.
+ * @param color Color written to every vertex when `gradient` is empty; ignored otherwise.
+ * @param gradient Gradient to sample each vertex from instead of `color`, or an empty pointer for a
+ * flat stroke.
+ * @param globalAlpha Opacity every gradient-sampled color is scaled by; ignored for a flat stroke.
+ * @param subdivisions Gradient mesh subdivisions for this triangle; ignored for a flat stroke.
+ * @param out Destination vector the triangle is appended to.
+ */
+void appendStrokeTriangle(const Vec2& a, const Vec2& b, const Vec2& c, const Color& color,
+		const CanvasGradient* gradient, float globalAlpha, uint32_t subdivisions,
+		std::vector<Vertex>& out) {
+	if (gradient) {
+		appendGradientTriangle(a, b, c, *gradient, globalAlpha, subdivisions, out);
+	} else {
+		out.emplace_back(a, color);
+		out.emplace_back(b, color);
+		out.emplace_back(c, color);
+	}
+}
+
+/**
+ * @brief Appends a round join's arc-fan triangles, filling a stroke's outer corner between the two
+ * edge points a joint's neighboring segments contribute there.
+ *
+ * @param joint Point shared by the two segments meeting at this corner -- the fan's apex.
+ * @param from Arc start point, `halfWidth` from `joint` -- the incoming segment's outer edge point.
+ * @param to Arc end point, `halfWidth` from `joint` -- the outgoing segment's outer edge point.
+ * @param halfWidth Arc radius, half the stroke's line width.
+ * @param color Color written to every vertex when `gradient` is empty; ignored otherwise.
+ * @param gradient Gradient to sample each fan triangle's vertices from instead of `color`, or an
+ * empty pointer for a flat stroke.
+ * @param globalAlpha Opacity every gradient-sampled color is scaled by; ignored for a flat stroke.
+ * @param subdivisions Gradient mesh subdivisions per fan triangle; ignored for a flat stroke.
+ * @param featherWidth Antialiasing feather width, in local units, feathering the fan's outer
+ * arc; `0` skips it. See `antialiasFeatherWidth`.
+ * @param out Destination vector the triangles are appended to.
+ */
+void appendRoundJoin(const Vec2& joint, const Vec2& from, const Vec2& to, float halfWidth,
+		const Color& color, const CanvasGradient* gradient, float globalAlpha,
+		uint32_t subdivisions, float featherWidth, std::vector<Vertex>& out) {
+	float angleFrom = std::atan2(from.y - joint.y, from.x - joint.x);
+	float angleTo = std::atan2(to.y - joint.y, to.x - joint.x);
+
+	/* Sweep the short way around the joint -- the same corner a miter/bevel join would close --
+	 * rather than the long way around the circle. */
+	float delta = angleTo - angleFrom;
+	while (delta > PI) {
+		delta -= 2.0f * PI;
+	}
+	while (delta <= -PI) {
+		delta += 2.0f * PI;
+	}
+
+	/* One fan triangle per 10 degrees of sweep -- coarser than arc()'s 4-degree full-circle
+	 * sampling, since a join's sweep is at most a half turn and usually much less. */
+	uint32_t segments = std::clamp(
+			static_cast<uint32_t>(std::abs(delta) / toRadians(10.0f)) + 1, 1u, 18u);
+
+	Vec2 previous = from;
+	for (uint32_t i = 1; i <= segments; ++i) {
+		Vec2 point;
+		if (i == segments) {
+			point = to;
+		} else {
+			float angle = angleFrom + delta * (static_cast<float>(i) / static_cast<float>(segments));
+			point = joint + Vec2(halfWidth * std::cos(angle), halfWidth * std::sin(angle));
+		}
+
+		appendStrokeTriangle(joint, previous, point, color, gradient, globalAlpha, subdivisions, out);
+
+		if (featherWidth > 0.0f) {
+			Vec2 offsetPrevious = direction(joint, previous) * featherWidth;
+			Vec2 offsetPoint = direction(joint, point) * featherWidth;
+			appendFeatherQuad(previous, point, previous + offsetPrevious, point + offsetPoint,
+					sampleColorAt(previous, color, gradient, globalAlpha),
+					sampleColorAt(point, color, gradient, globalAlpha), out);
+		}
+
+		previous = point;
+	}
+}
+
+/**
+ * @brief Appends a round line cap's arc-fan triangles: a half-circle bulging outward from an open
+ * subpath's endpoint, the `LineCap::Round` counterpart to the square extension `LineCap::Square`
+ * applies before the segment quad is even built and the flat edge `LineCap::Butt` leaves as-is.
+ *
+ * @param center Endpoint the cap is centered on.
+ * @param outwardDir Unit direction the cap bulges away from the stroke -- the end segment's own
+ * direction for the end cap, or its negation for the start cap.
+ * @param halfWidth Cap radius, half the stroke's line width.
+ * @param color Color written to every vertex when `gradient` is empty; ignored otherwise.
+ * @param gradient Gradient to sample each fan triangle's vertices from instead of `color`, or an
+ * empty pointer for a flat stroke.
+ * @param globalAlpha Opacity every gradient-sampled color is scaled by; ignored for a flat stroke.
+ * @param subdivisions Gradient mesh subdivisions per fan triangle; ignored for a flat stroke.
+ * @param featherWidth Antialiasing feather width, in local units, feathering the cap's outer arc;
+ * `0` skips it. See `antialiasFeatherWidth`.
+ * @param out Destination vector the triangles are appended to.
+ */
+void appendRoundCap(const Vec2& center, const Vec2& outwardDir, float halfWidth, const Color& color,
+		const CanvasGradient* gradient, float globalAlpha, uint32_t subdivisions, float featherWidth,
+		std::vector<Vertex>& out) {
+	Vec2 normal(-outwardDir.y, outwardDir.x);
+	float startAngle = std::atan2(normal.y, normal.x);
+
+	/* Sweeps a half turn from +normal, through outwardDir, to -normal -- the same 10-degree fan
+	 * density appendRoundJoin uses. */
+	uint32_t segments = std::clamp(static_cast<uint32_t>(PI / toRadians(10.0f)) + 1, 1u, 18u);
+
+	Vec2 previous = center + normal * halfWidth;
+	for (uint32_t i = 1; i <= segments; ++i) {
+		Vec2 point;
+		if (i == segments) {
+			point = center - normal * halfWidth;
+		} else {
+			float angle = startAngle - PI * (static_cast<float>(i) / static_cast<float>(segments));
+			point = center + Vec2(halfWidth * std::cos(angle), halfWidth * std::sin(angle));
+		}
+
+		appendStrokeTriangle(center, previous, point, color, gradient, globalAlpha, subdivisions, out);
+
+		if (featherWidth > 0.0f) {
+			Vec2 offsetPrevious = direction(center, previous) * featherWidth;
+			Vec2 offsetPoint = direction(center, point) * featherWidth;
+			appendFeatherQuad(previous, point, previous + offsetPrevious, point + offsetPoint,
+					sampleColorAt(previous, color, gradient, globalAlpha),
+					sampleColorAt(point, color, gradient, globalAlpha), out);
+		}
+
+		previous = point;
+	}
+}
+
+/**
+ * @brief One polyline segment's endpoints, unit direction and unit left-side normal -- the shared
+ * geometry `buildStrokeVertices` needs both for the segment's own quad and for the join it forms
+ * with its neighbor.
+ */
+struct StrokeSegment {
+	Vec2 p0;
+	Vec2 p1;
+	Vec2 dir;
+	Vec2 unitNormal;
+};
+
+/**
+ * @brief Builds direction/normal data for every segment of a subpath, in path order -- including
+ * the closing segment back to the first point for a closed subpath -- skipping any segment whose
+ * two points coincide, so a joint's two neighbors always have well-defined directions.
+ *
+ * @param points Subpath points; fewer than 2 leaves nothing to segment.
+ * @param closed `true` to also build the closing segment from the last point back to the first.
+ * @return The subpath's non-degenerate segments, in path order; none for fewer than 2 points.
+ */
+std::vector<StrokeSegment> buildStrokeSegments(const std::vector<Vec2>& points, bool closed) {
+	std::vector<StrokeSegment> segments;
+
+	/* States the "at least 2 points" contract as much as it guards the subtraction below: on an
+	 * empty vector `points.size() - 1` wraps to SIZE_MAX, and the reserve throws std::length_error
+	 * before the loop can even run. `buildDashedPolylines` guards the same expression the same way,
+	 * and every current caller already filters shorter subpaths out -- this is what keeps that from
+	 * being load-bearing. */
+	if (points.size() < 2) {
+		return segments;
+	}
+
+	std::size_t segmentCount = points.size() - 1 + (closed ? 1 : 0);
+	segments.reserve(segmentCount);
+	for (std::size_t i = 0; i < segmentCount; ++i) {
+		const Vec2& p0 = points[i];
+		const Vec2& p1 = points[(i + 1) % points.size()];
+
+		Vec2 dir = direction(p0, p1);
+		if (dir.x == 0.0f && dir.y == 0.0f) {
+			continue;
+		}
+
+		segments.push_back(StrokeSegment{ p0, p1, dir, Vec2(-dir.y, dir.x) });
+	}
+
+	return segments;
+}
+
+/**
+ * @brief Builds a triangle list stroking a polyline: one quad per segment (extended past an open
+ * endpoint only for `LineCap::Square`), plus join geometry filling the gap/overlap each interior
+ * joint would otherwise leave, plus a `LineCap::Round` endpoint's arc fan.
+ *
+ * An open subpath's two endpoints are finished per `lineCap`: `Square` extends the segment quad by
+ * `halfWidth` past the endpoint before it's even built (the same shortcut every open endpoint took
+ * before this property existed), `Round` leaves the quad unextended and appends a half-circle fan
+ * there instead (via `appendRoundCap`), and `Butt` leaves the quad unextended with no fan -- a flat
+ * edge exactly at the endpoint. Every other shared point between two segments is a joint: its
+ * *inner* (concave) side is always
+ * closed with a plain triangle (a miter/round join there would sit almost on the joint itself), and
+ * its *outer* (convex) side follows `lineJoin` -- `Bevel`'s flat triangle, `Round`'s arc fan (via
+ * `appendRoundJoin`), or `Miter`'s point-extension, itself falling back to `Bevel` past
+ * `miterLimit`. The miter point uses the same `(n0 + n1) / (1 + dot(n0, n1))` construction
+ * `ConvexShape::buildOutlineVertices` uses for its ring -- see that function's documentation for the
+ * derivation; a nearly-reversed pair of segments (`dot(n0, n1)` near -1) makes this blow up, which
+ * is exactly the sharp-corner case `miterLimit` exists to catch.
+ *
+ * @param points Path points, in order; must hold at least 2.
+ * @param closed `true` to also stroke the segment from the last point back to the first, and to
+ * treat every point (including the wraparound) as a joint rather than an endpoint.
+ * @param halfWidth Half the stroke's line width.
+ * @param lineJoin How each joint's outer corner is filled.
+ * @param lineCap How each open endpoint is finished; ignored (there being none) when `closed`.
+ * @param miterLimit Ratio (of the miter's point-to-joint distance to the line width) past which a
+ * `LineJoin::Miter` joint falls back to `LineJoin::Bevel`.
+ * @param color Color written to every vertex when `gradient` is empty; ignored otherwise.
+ * @param gradient Gradient to sample each triangle's vertices from instead of `color`, or an empty
+ * pointer for a flat stroke.
+ * @param globalAlpha Opacity every gradient-sampled color is scaled by; ignored for a flat stroke,
+ * since `color` is expected to already carry it (see `Canvas::withAlpha`).
+ * @param featherWidth Antialiasing feather width, in local units, feathering every boundary edge
+ * this function builds -- each segment's two long edges, its capped ends (if any), and every
+ * joint's inner and outer corners. `0` skips it. See `antialiasFeatherWidth`.
+ * @param out Destination vector the resulting triangle list is appended to -- appended, like every
+ * other `append*` helper in this file, so a caller stroking a subpath per dash run fills one
+ * vector instead of building and splicing a fresh one per run. A subpath with no non-degenerate
+ * segment appends nothing.
+ */
+void buildStrokeVertices(const std::vector<Vec2>& points, bool closed, float halfWidth,
+		LineJoin lineJoin, LineCap lineCap, float miterLimit, const Color& color,
+		const CanvasGradient* gradient, float globalAlpha, float featherWidth,
+		std::vector<Vertex>& out) {
+	std::vector<StrokeSegment> segments = buildStrokeSegments(points, closed);
+	if (segments.empty()) {
+		return;
+	}
+
+	/* Segment quads (2 triangles each) plus up to 2 more per interior joint for a miter -- a rough
+	 * upper bound, good enough as gradientSubdivisionsFor's input; see its documentation. */
+	uint32_t subdivisions = gradient ? gradientSubdivisionsFor(segments.size() * 4) : 0;
+	if (!gradient) {
+		out.reserve(out.size() + segments.size() * 6);
+	}
+
+	/* An open subpath caps its two loose ends with a square extension instead of a joint; a closed
+	 * one has none -- every point is a joint, including the wraparound the loop below reaches via
+	 * modulo. Applied to the StrokeSegment copies (not the underlying points) before the quads are
+	 * built, so the extension only touches each end's own quad -- the joint loop below still reads
+	 * each segment's original, un-extended p0/p1 as the joint location. */
+	bool squareCapped = !closed && lineCap == LineCap::Square;
+	Vec2 startExtension = squareCapped ? segments.front().dir * halfWidth : Vec2();
+	Vec2 endExtension = squareCapped ? segments.back().dir * halfWidth : Vec2();
+
+	for (std::size_t i = 0; i < segments.size(); ++i) {
+		const StrokeSegment& segment = segments[i];
+		Vec2 normal = segment.unitNormal * halfWidth;
+
+		Vec2 p0 = (!closed && i == 0) ? segment.p0 - startExtension : segment.p0;
+		Vec2 p1 = (!closed && i + 1 == segments.size()) ? segment.p1 + endExtension : segment.p1;
+
+		Vec2 corner0 = p0 + normal;
+		Vec2 corner1 = p1 + normal;
+		Vec2 corner2 = p1 - normal;
+		Vec2 corner3 = p0 - normal;
+
+		appendStrokeTriangle(corner0, corner1, corner2, color, gradient, globalAlpha, subdivisions,
+				out);
+		appendStrokeTriangle(corner0, corner2, corner3, color, gradient, globalAlpha, subdivisions,
+				out);
+
+		if (featherWidth > 0.0f) {
+			Vec2 outward = segment.unitNormal * featherWidth;
+			appendFeatherQuad(corner0, corner1, corner0 + outward, corner1 + outward,
+					sampleColorAt(corner0, color, gradient, globalAlpha),
+					sampleColorAt(corner1, color, gradient, globalAlpha), out);
+			appendFeatherQuad(corner3, corner2, corner3 - outward, corner2 - outward,
+					sampleColorAt(corner3, color, gradient, globalAlpha),
+					sampleColorAt(corner2, color, gradient, globalAlpha), out);
+
+			/* An open endpoint's flat perpendicular edge -- present for both Butt and Square, just
+			 * at a different distance past the joint -- is also a silhouette boundary needing a
+			 * feather, extruded further along the segment's own direction rather than its normal.
+			 * A Round endpoint instead gets its arc's own feather, from appendRoundCap below. */
+			if (!closed && lineCap != LineCap::Round && i == 0) {
+				Vec2 capOutward = segment.dir * -featherWidth;
+				appendFeatherQuad(corner3, corner0, corner3 + capOutward, corner0 + capOutward,
+						sampleColorAt(corner3, color, gradient, globalAlpha),
+						sampleColorAt(corner0, color, gradient, globalAlpha), out);
+			}
+			if (!closed && lineCap != LineCap::Round && i + 1 == segments.size()) {
+				Vec2 capOutward = segment.dir * featherWidth;
+				appendFeatherQuad(corner1, corner2, corner1 + capOutward, corner2 + capOutward,
+						sampleColorAt(corner1, color, gradient, globalAlpha),
+						sampleColorAt(corner2, color, gradient, globalAlpha), out);
+			}
+		}
+	}
+
+	if (!closed && lineCap == LineCap::Round) {
+		appendRoundCap(segments.front().p0, segments.front().dir * -1.0f, halfWidth, color, gradient,
+				globalAlpha, subdivisions, featherWidth, out);
+		appendRoundCap(segments.back().p1, segments.back().dir, halfWidth, color, gradient,
+				globalAlpha, subdivisions, featherWidth, out);
+	}
+
+	std::size_t jointCount = closed ? segments.size() : (segments.size() - 1);
+	for (std::size_t i = 0; i < jointCount; ++i) {
+		const StrokeSegment& incoming = segments[i];
+		const StrokeSegment& outgoing = segments[(i + 1) % segments.size()];
+
+		Vec2 joint = incoming.p1;
+		Vec2 n0 = incoming.unitNormal;
+		Vec2 n1 = outgoing.unitNormal;
+
+		float cross = incoming.dir.x * outgoing.dir.y - incoming.dir.y * outgoing.dir.x;
+		float dot = n0.x * n1.x + n0.y * n1.y;
+
+		/* Collinear (or reversing back on itself, which the segment quads already cover) --
+		 * nothing to fill. */
+		if (std::abs(cross) < 1e-6f) {
+			continue;
+		}
+
+		/* The outer (convex) side of the turn is the one the path bends away from -- see the
+		 * function documentation. */
+		float sign = (cross > 0.0f) ? -1.0f : 1.0f;
+
+		Vec2 outerA = joint + n0 * (sign * halfWidth);
+		Vec2 outerB = joint + n1 * (sign * halfWidth);
+		Vec2 innerA = joint - n0 * (sign * halfWidth);
+		Vec2 innerB = joint - n1 * (sign * halfWidth);
+
+		appendStrokeTriangle(joint, innerA, innerB, color, gradient, globalAlpha, subdivisions,
+				out);
+		if (featherWidth > 0.0f) {
+			Vec2 offsetInnerA = direction(joint, innerA) * featherWidth;
+			Vec2 offsetInnerB = direction(joint, innerB) * featherWidth;
+			appendFeatherQuad(innerA, innerB, innerA + offsetInnerA, innerB + offsetInnerB,
+					sampleColorAt(innerA, color, gradient, globalAlpha),
+					sampleColorAt(innerB, color, gradient, globalAlpha), out);
+		}
+
+		LineJoin effectiveJoin = lineJoin;
+		float denom = 1.0f + dot;
+		if (effectiveJoin == LineJoin::Miter) {
+			float cosHalfAngle = std::sqrt(std::max(0.0f, denom * 0.5f));
+			if (cosHalfAngle < 1e-4f || 1.0f / cosHalfAngle > std::max(miterLimit, 1.0f)) {
+				effectiveJoin = LineJoin::Bevel;
+			}
+		}
+
+		switch (effectiveJoin) {
+		case LineJoin::Miter: {
+			Vec2 miterTip = joint + (n0 + n1) * (sign * halfWidth / denom);
+			appendStrokeTriangle(joint, outerA, miterTip, color, gradient, globalAlpha, subdivisions,
+					out);
+			appendStrokeTriangle(joint, miterTip, outerB, color, gradient, globalAlpha, subdivisions,
+					out);
+			if (featherWidth > 0.0f) {
+				Vec2 offsetA = direction(joint, outerA) * featherWidth;
+				Vec2 offsetTip = direction(joint, miterTip) * featherWidth;
+				Vec2 offsetB = direction(joint, outerB) * featherWidth;
+				appendFeatherQuad(outerA, miterTip, outerA + offsetA, miterTip + offsetTip,
+						sampleColorAt(outerA, color, gradient, globalAlpha),
+						sampleColorAt(miterTip, color, gradient, globalAlpha), out);
+				appendFeatherQuad(miterTip, outerB, miterTip + offsetTip, outerB + offsetB,
+						sampleColorAt(miterTip, color, gradient, globalAlpha),
+						sampleColorAt(outerB, color, gradient, globalAlpha), out);
+			}
+			break;
+		}
+		case LineJoin::Round:
+			appendRoundJoin(joint, outerA, outerB, halfWidth, color, gradient, globalAlpha,
+					subdivisions, featherWidth, out);
+			break;
+		case LineJoin::Bevel:
+			appendStrokeTriangle(joint, outerA, outerB, color, gradient, globalAlpha, subdivisions,
+					out);
+			if (featherWidth > 0.0f) {
+				Vec2 offsetA = direction(joint, outerA) * featherWidth;
+				Vec2 offsetB = direction(joint, outerB) * featherWidth;
+				appendFeatherQuad(outerA, outerB, outerA + offsetA, outerB + offsetB,
+						sampleColorAt(outerA, color, gradient, globalAlpha),
+						sampleColorAt(outerB, color, gradient, globalAlpha), out);
+			}
+			break;
+		}
+	}
+
+}
+
+/**
+ * @brief Distance between two points.
+ *
+ * @param a First point.
+ * @param b Second point.
+ * @return The straight-line distance between `a` and `b`.
+ */
+float distance(const Vec2& a, const Vec2& b) {
+	Vec2 delta = b - a;
+	return std::sqrt(delta.x * delta.x + delta.y * delta.y);
+}
+
+/**
+ * @brief Segment count for tessellating a Bezier curve, from an upper bound on its length (its
+ * control polygon, always at least as long as the curve itself).
+ *
+ * @param controlPolygonLength Sum of the distances between consecutive control points.
+ * @return A segment count, roughly one every 8 units of that upper bound, clamped so a tiny curve
+ * isn't over-tessellated and a huge one can't allocate unreasonably.
+ */
+uint32_t bezierSegmentCount(float controlPolygonLength) {
+	return std::clamp(static_cast<uint32_t>(controlPolygonLength / 8.0f) + 1, 4u, 128u);
+}
+
+/**
+ * @brief Samples a quadratic Bezier curve into a point list, excluding its start point (the
+ * caller's existing last point).
+ *
+ * @param p0 Start point.
+ * @param p1 Control point.
+ * @param p2 End point.
+ * @return Points from just after `p0` to `p2` inclusive.
+ */
+std::vector<Vec2> buildQuadraticBezierPoints(const Vec2& p0, const Vec2& p1, const Vec2& p2) {
+	uint32_t segments = bezierSegmentCount(distance(p0, p1) + distance(p1, p2));
+
+	std::vector<Vec2> points;
+	points.reserve(segments);
+	for (uint32_t i = 1; i <= segments; ++i) {
+		float t = static_cast<float>(i) / static_cast<float>(segments);
+		float u = 1.0f - t;
+		points.emplace_back(u * u * p0.x + 2.0f * u * t * p1.x + t * t * p2.x,
+				u * u * p0.y + 2.0f * u * t * p1.y + t * t * p2.y);
+	}
+
+	return points;
+}
+
+/**
+ * @brief Samples a cubic Bezier curve into a point list, excluding its start point (the caller's
+ * existing last point).
+ *
+ * @param p0 Start point.
+ * @param p1 First control point.
+ * @param p2 Second control point.
+ * @param p3 End point.
+ * @return Points from just after `p0` to `p3` inclusive.
+ */
+std::vector<Vec2> buildCubicBezierPoints(const Vec2& p0, const Vec2& p1, const Vec2& p2,
+		const Vec2& p3) {
+	uint32_t segments = bezierSegmentCount(distance(p0, p1) + distance(p1, p2) + distance(p2, p3));
+
+	std::vector<Vec2> points;
+	points.reserve(segments);
+	for (uint32_t i = 1; i <= segments; ++i) {
+		float t = static_cast<float>(i) / static_cast<float>(segments);
+		float u = 1.0f - t;
+		points.emplace_back(
+				u * u * u * p0.x + 3.0f * u * u * t * p1.x + 3.0f * u * t * t * p2.x + t * t * t * p3.x,
+				u * u * u * p0.y + 3.0f * u * u * t * p1.y + 3.0f * u * t * t * p2.y + t * t * t * p3.y);
+	}
+
+	return points;
+}
+
+/**
+ * @brief Standard even-odd ray-casting point-in-polygon test, casting a horizontal ray toward +X.
+ *
+ * @param point Point to test, local space.
+ * @param polygon Polygon points, treated as closed.
+ * @return `true` if `point` lies inside `polygon`. A point exactly on the boundary resolves either
+ * way -- immaterial here, since this is only used to build the nesting relationship between
+ * subpaths (`classifySubpathsForFill`), never to decide a fill pixel directly.
+ */
+bool pointInPolygon(const Vec2& point, const std::vector<Vec2>& polygon) {
+	bool inside = false;
+	for (std::size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+		const Vec2& pi = polygon[i];
+		const Vec2& pj = polygon[j];
+		if ((pi.y > point.y) != (pj.y > point.y)
+				&& point.x < (pj.x - pi.x) * (point.y - pi.y) / (pj.y - pi.y) + pi.x) {
+			inside = !inside;
+		}
+	}
+	return inside;
+}
+
+/**
+ * @brief Per-subpath result of `classifySubpathsForFill`: which subpaths cut a hole in an enclosing
+ * one, per the active `FillRule`, and which one that is.
+ */
+struct FillClassification {
+	/** @brief `true` for a subpath `fill()` treats as a hole rather than its own filled region. */
+	std::vector<bool> isHole;
+	/** @brief Index of the nearest enclosing subpath, or `NO_PARENT` at the top level; meaningless
+	 * where `isHole` is `false`. */
+	std::vector<std::size_t> parent;
+	/** @brief Sentinel `parent` value for a subpath with no enclosing subpath. */
+	static constexpr std::size_t NO_PARENT = static_cast<std::size_t>(-1);
+};
+
+/**
+ * @brief Groups a path's subpaths into a nesting tree -- by point-in-polygon containment of each
+ * subpath's own first point against every other -- and decides, per `rule`, which ones are holes
+ * cut into their nearest enclosing subpath rather than solid regions of their own.
+ *
+ * `EvenOdd`: a subpath nested an odd number of levels deep is always a hole of its nearest
+ * enclosing subpath, regardless of either one's winding direction -- matching the real API exactly,
+ * since even-odd only ever looks at crossing parity. `NonZero`: additionally requires the nested
+ * subpath to wind the opposite way from its parent (`polygonSignedArea` opposite sign) -- a subpath
+ * nested the same way as its parent still adds fill rather than cutting it, matching the real
+ * API's winding-number rule for the properly-nested case this engine supports (see `Canvas`'s class
+ * documentation for the self-intersecting-subpath case it doesn't).
+ *
+ * Containment is assumed transitive (if B is nested in A and C is nested in B, C is nested in A
+ * too), true for the properly-nested paths -- rings, letterforms with counters, cutout shapes --
+ * this classification is built for; a single pass counting direct containments per subpath already
+ * gives the correct nesting depth under that assumption.
+ *
+ * @param subpaths Pointer to every subpath's points, in order, none null; each treated as closed.
+ * Taken by pointer rather than by value because `Canvas::fill` has them in its own `subpaths`
+ * already and nothing here (nor in the triangulation after it) modifies a point.
+ * @param rule Fill rule to classify against.
+ * @return One `isHole`/`parent` entry per subpath.
+ */
+FillClassification classifySubpathsForFill(const std::vector<const std::vector<Vec2>*>& subpaths,
+		FillRule rule) {
+	std::size_t n = subpaths.size();
+	FillClassification result;
+	result.isHole.assign(n, false);
+	result.parent.assign(n, FillClassification::NO_PARENT);
+
+	/* One axis-aligned bounding box per subpath, so the containment matrix below can reject a pair
+	 * that cannot possibly nest in constant time instead of walking every edge of a polygon the
+	 * test point is nowhere near. The matrix is n^2 point-in-polygon tests, each linear in the
+	 * tested subpath's point count, which is what would degrade a path built from many subpaths --
+	 * exactly the "one draw call for a dashed border, or a face's separate eyes and mouth" usage
+	 * the class documentation encourages. Building the boxes is one extra pass over the points, and
+	 * containment implies box containment, so rejecting on the box can never drop a real nesting. */
+	std::vector<Vec2> boundsMin(n);
+	std::vector<Vec2> boundsMax(n);
+	for (std::size_t i = 0; i < n; ++i) {
+		if (subpaths[i]->size() < 3) {
+			continue;
+		}
+		Vec2 lowest = (*subpaths[i])[0];
+		Vec2 highest = lowest;
+		for (const Vec2& point : *subpaths[i]) {
+			lowest.x = std::min(lowest.x, point.x);
+			lowest.y = std::min(lowest.y, point.y);
+			highest.x = std::max(highest.x, point.x);
+			highest.y = std::max(highest.y, point.y);
+		}
+		boundsMin[i] = lowest;
+		boundsMax[i] = highest;
+	}
+
+	std::vector<std::vector<bool>> contains(n, std::vector<bool>(n, false));
+	for (std::size_t i = 0; i < n; ++i) {
+		if (subpaths[i]->size() < 3) {
+			continue;
+		}
+		Vec2 testPoint = (*subpaths[i])[0];
+		for (std::size_t j = 0; j < n; ++j) {
+			if (j == i || subpaths[j]->size() < 3) {
+				continue;
+			}
+			if (testPoint.x < boundsMin[j].x || testPoint.x > boundsMax[j].x
+					|| testPoint.y < boundsMin[j].y || testPoint.y > boundsMax[j].y) {
+				continue;
+			}
+			if (pointInPolygon(testPoint, *subpaths[j])) {
+				contains[j][i] = true;
+			}
+		}
+	}
+
+	std::vector<int> depth(n, 0);
+	for (std::size_t i = 0; i < n; ++i) {
+		for (std::size_t j = 0; j < n; ++j) {
+			if (contains[j][i]) {
+				++depth[i];
+			}
+		}
+	}
+
+	for (std::size_t i = 0; i < n; ++i) {
+		std::size_t bestParent = FillClassification::NO_PARENT;
+		int bestDepth = -1;
+		for (std::size_t j = 0; j < n; ++j) {
+			if (contains[j][i] && depth[j] > bestDepth) {
+				bestDepth = depth[j];
+				bestParent = j;
+			}
+		}
+		result.parent[i] = bestParent;
+
+		if (depth[i] % 2 == 0 || bestParent == FillClassification::NO_PARENT) {
+			result.isHole[i] = false;
+		} else if (rule == FillRule::EvenOdd) {
+			result.isHole[i] = true;
+		} else {
+			result.isHole[i] = polygonSignedArea(*subpaths[i])
+					* polygonSignedArea(*subpaths[bestParent]) < 0.0f;
+		}
+	}
+
+	return result;
+}
+
+/**
+ * @brief Cross-product-derived signed area of a triangle, twice its true area with sign encoding
+ * winding -- the building block both `buildRing`'s convexity test and `pointInOrOnTriangle` share.
+ *
+ * @param a First corner.
+ * @param b Second corner.
+ * @param c Third corner.
+ * @return `(b - a) x (c - a)`; only its sign matters to either caller, never its label.
+ */
+float signedTriangleArea2(const Vec2& a, const Vec2& b, const Vec2& c) {
+	return (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+}
+
+/**
+ * @brief Whether `p` lies inside or on the boundary of triangle `abc`, independent of its winding
+ * direction.
+ *
+ * @param a First corner.
+ * @param b Second corner.
+ * @param c Third corner.
+ * @param p Point to test.
+ * @return `true` if `p` is inside or exactly on an edge of `abc` -- boundary counts as inside, the
+ * conservative choice `findHoleBridge`'s refinement search wants.
+ */
+bool pointInOrOnTriangle(const Vec2& a, const Vec2& b, const Vec2& c, const Vec2& p) {
+	float d1 = signedTriangleArea2(a, b, p);
+	float d2 = signedTriangleArea2(b, c, p);
+	float d3 = signedTriangleArea2(c, a, p);
+	bool hasNeg = d1 < 0.0f || d2 < 0.0f || d3 < 0.0f;
+	bool hasPos = d1 > 0.0f || d2 > 0.0f || d3 > 0.0f;
+	return !(hasNeg && hasPos);
+}
+
+/**
+ * @brief Whether `p` lies strictly inside triangle `abc` -- on no edge and at no vertex --
+ * independent of its winding direction.
+ *
+ * Deliberately stricter than `pointInOrOnTriangle`: `triangulatePolygonWithHoles`'s ear-blocking
+ * scan uses this one instead, since a boundary-inclusive test would treat a hole's bridge duplicate
+ * -- planted by `spliceBridge` at the exact same coordinates as the vertex it duplicates -- as
+ * "inside" every candidate ear that touches that vertex, which would block every ear near a bridge
+ * and stall the whole triangulation (a real bug this function's strictness fixes, not a
+ * hypothetical: it reproduces on any square-with-a-centered-square-hole).
+ *
+ * @param a First corner.
+ * @param b Second corner.
+ * @param c Third corner.
+ * @param p Point to test.
+ * @return `true` only if `p` is strictly interior to `abc`.
+ */
+bool pointStrictlyInsideTriangle(const Vec2& a, const Vec2& b, const Vec2& c, const Vec2& p) {
+	float d1 = signedTriangleArea2(a, b, p);
+	float d2 = signedTriangleArea2(b, c, p);
+	float d3 = signedTriangleArea2(c, a, p);
+	return (d1 > 0.0f && d2 > 0.0f && d3 > 0.0f) || (d1 < 0.0f && d2 < 0.0f && d3 < 0.0f);
+}
+
+/**
+ * @brief One vertex of the doubly linked ring `triangulatePolygonWithHoles` clips ears from --
+ * `prev`/`next` are indices into the same arena rather than pointers, so the whole triangulation
+ * (outer contour, every bridged-in hole, and the duplicated bridge endpoints) can live in one
+ * `std::vector` without per-node allocation.
+ */
+struct EarClipNode {
+	Vec2 point;
+	std::size_t prev;
+	std::size_t next;
+};
+
+/**
+ * @brief Appends nodes for a polygon's points to the ear-clipping arena, linked into a closed ring,
+ * forcing a chosen winding direction and dropping (near-)duplicate consecutive points.
+ *
+ * The forced winding matters once a hole is bridged into an outer ring (`spliceBridge`): ear
+ * clipping's convexity test (`signedTriangleArea2`'s sign) must mean the same thing at every vertex
+ * of the merged ring, and that only holds if the outer contour and every hole wind opposite ways
+ * before merging -- the standard requirement this kind of hole-bridging triangulation relies on.
+ *
+ * @param rawPoints Polygon points, treated as closed regardless of the source subpath's own
+ * `closed` flag, matching `fill()`.
+ * @param wantNegativeArea `true` to force `polygonSignedArea(points) <= 0`, reversing the point
+ * order first if it isn't already; `false` to force it `>= 0`. `triangulatePolygonWithHoles` passes
+ * `false` for the outer contour and `true` for every hole -- see its documentation for why they
+ * need to disagree, and `findHoleBridge`'s use of the outer ring's forced sign in its own
+ * ray-crossing test for why it's specifically this direction and not the reverse.
+ * @param arena Node arena the new ring's nodes are appended to.
+ * @return The new ring's start node index, or `SIZE_MAX` if fewer than 3 points survive
+ * deduplication.
+ */
+std::size_t buildRing(std::vector<Vec2> rawPoints, bool wantNegativeArea,
+		std::vector<EarClipNode>& arena) {
+	constexpr float EPSILON = 1e-6f;
+
+	std::vector<Vec2> points;
+	points.reserve(rawPoints.size());
+	for (const Vec2& p : rawPoints) {
+		if (points.empty() || distance(points.back(), p) >= EPSILON) {
+			points.push_back(p);
+		}
+	}
+	if (points.size() >= 2 && distance(points.front(), points.back()) < EPSILON) {
+		points.pop_back();
+	}
+	if (points.size() < 3) {
+		return static_cast<std::size_t>(-1);
+	}
+
+	float area = polygonSignedArea(points);
+	if ((wantNegativeArea && area > 0.0f) || (!wantNegativeArea && area < 0.0f)) {
+		std::reverse(points.begin(), points.end());
+	}
+
+	std::size_t start = arena.size();
+	for (std::size_t i = 0; i < points.size(); ++i) {
+		std::size_t prev = start + (i == 0 ? points.size() - 1 : i - 1);
+		std::size_t next = start + (i + 1) % points.size();
+		arena.push_back(EarClipNode{points[i], prev, next});
+	}
+
+	return start;
+}
+
+/**
+ * @brief Finds the outer-ring vertex a hole ring should bridge to: casts a ray from the hole's
+ * leftmost point toward -X, takes the nearest crossing's rightward endpoint as a first candidate,
+ * then refines it against any outer vertex that would otherwise sit inside the bridge triangle --
+ * the standard two-step construction earcut-style triangulators use to merge a hole into the outer
+ * ring without the bridge edge crossing the outer boundary.
+ *
+ * The ray is cast at a height nudged a hair off the hole's own leftmost point (`rayY` below), not
+ * exactly through it: a ray passing *exactly* through another ring vertex is a classic ray-casting
+ * degeneracy, and with two arc-built holes it is not a rare adversarial case but an easy one to
+ * hit by construction -- `arc(cx, cy, r, 0, 2*PI, ...)` always samples a vertex at exactly
+ * `(cx + r, cy)` (its `startAngle`), so two holes (or a hole and the outer contour) centered on the
+ * same horizontal line put ring vertices from *different* rings on that exact line together. Each
+ * crossing edge is tested independently, so a ray through such a vertex can register zero, one or
+ * two crossings there depending on which way its two adjacent edges happen to lean, occasionally
+ * picking a wrong or missing bridge candidate -- seen in examples/canvasfillrules's two-holes panel
+ * as a brief tear in the fill once an orbit, exactly when both holes' centers cross the outer
+ * circle's own `startAngle` row. The nudge is tiny relative to any ordinary shape (a fraction of a
+ * local unit) and only steers which crossing gets *found*, not the geometry of the bridge itself.
+ *
+ * @param holeLeftmost Index (into `arena`) of the hole ring's leftmost point -- see
+ * `triangulatePolygonWithHoles`, which finds it before calling this.
+ * @param outerStart Index of any node on the current combined outer ring (already merged with any
+ * previously-bridged holes).
+ * @param arena Node arena both rings live in.
+ * @return Index of the outer-ring vertex to bridge to; falls back to `outerStart` itself in the
+ * degenerate case where the hole's leftmost point crosses no outer edge (a hole classification that
+ * didn't actually land inside its claimed parent).
+ */
+std::size_t findHoleBridge(std::size_t holeLeftmost, std::size_t outerStart,
+		const std::vector<EarClipNode>& arena) {
+	float hx = arena[holeLeftmost].point.x;
+	float hy = arena[holeLeftmost].point.y;
+
+	constexpr float RAY_EPSILON_RELATIVE = 1e-4f;
+	float rayY = hy + std::max(std::fabs(hy), 1.0f) * RAY_EPSILON_RELATIVE;
+
+	float bestX = -std::numeric_limits<float>::infinity();
+	std::size_t bridge = static_cast<std::size_t>(-1);
+
+	std::size_t p = outerStart;
+	do {
+		const Vec2& a = arena[p].point;
+		const Vec2& b = arena[arena[p].next].point;
+		if (rayY <= a.y && rayY >= b.y && a.y != b.y) {
+			float x = a.x + (rayY - a.y) * (b.x - a.x) / (b.y - a.y);
+			if (x <= hx && x > bestX) {
+				bestX = x;
+				bridge = a.x < b.x ? p : arena[p].next;
+			}
+		}
+		p = arena[p].next;
+	} while (p != outerStart);
+
+	if (bridge == static_cast<std::size_t>(-1)) {
+		return outerStart;
+	}
+
+	Vec2 rayPoint(bestX, hy);
+	std::size_t best = bridge;
+	float bestTangent = std::numeric_limits<float>::infinity();
+	p = bridge;
+	do {
+		const Vec2& candidate = arena[p].point;
+		if (candidate.x <= hx && candidate.x >= arena[bridge].point.x
+				&& pointInOrOnTriangle(Vec2(hx, hy), arena[bridge].point, rayPoint, candidate)) {
+			float dx = hx - candidate.x;
+			float tangent = dx != 0.0f ? std::fabs(hy - candidate.y) / dx
+					: std::numeric_limits<float>::infinity();
+			if (tangent < bestTangent) {
+				bestTangent = tangent;
+				best = p;
+			}
+		}
+		p = arena[p].next;
+	} while (p != bridge);
+
+	return best;
+}
+
+/**
+ * @brief Merges a hole ring into an outer ring by duplicating the two bridge endpoints and splicing
+ * the hole's traversal in between, so the pair becomes one continuous ring ear clipping can run on.
+ *
+ * Relies on a neat property of the node-relinking used to *split* one ring into two: run against two
+ * nodes that are already in *separate* rings instead, the exact same relinking *joins* them into one
+ * -- it only ever rewires `next`/`prev` links, which don't know or care which ring a node started in.
+ *
+ * @param outerBridge Node on the outer ring the hole is bridged to (from `findHoleBridge`).
+ * @param holeLeftmost Node on the hole ring the bridge starts from.
+ * @param arena Node arena both rings live in; grows by two nodes (the duplicated endpoints), needed
+ * so the outer ring's and the hole's own original traversal both still close up correctly on the two
+ * sides of the bridge.
+ */
+void spliceBridge(std::size_t outerBridge, std::size_t holeLeftmost,
+		std::vector<EarClipNode>& arena) {
+	std::size_t outerDup = arena.size();
+	arena.push_back(EarClipNode{arena[outerBridge].point, 0, 0});
+	std::size_t holeDup = arena.size();
+	arena.push_back(EarClipNode{arena[holeLeftmost].point, 0, 0});
+
+	std::size_t outerNext = arena[outerBridge].next;
+	std::size_t holePrev = arena[holeLeftmost].prev;
+
+	arena[outerBridge].next = holeLeftmost;
+	arena[holeLeftmost].prev = outerBridge;
+
+	arena[outerDup].next = outerNext;
+	arena[outerNext].prev = outerDup;
+
+	arena[holeDup].next = outerDup;
+	arena[outerDup].prev = holeDup;
+
+	arena[holePrev].next = holeDup;
+	arena[holeDup].prev = holePrev;
+}
+
+/**
+ * @brief Triangulates a simple (non-self-intersecting) polygon with zero or more holes into a flat
+ * triangle list, via ear clipping with hole-bridging -- correct for a concave contour and for holes
+ * nested directly inside it, unlike a naive fan from the first point.
+ *
+ * Each hole is bridged into the outer ring in turn (`findHoleBridge`/`spliceBridge`), turning the
+ * whole region into one simple ring; ears (a convex vertex whose triangle with its two neighbors
+ * contains no other ring vertex) are then clipped from that ring one at a time until only a triangle
+ * remains. An outer contour or hole that is itself self-intersecting is not supported -- ear
+ * clipping assumes a simple ring, so it simply finds no ear to clip once it reaches the crossing;
+ * `stall` counts consecutive non-ears found while walking the ring, and a full lap (`stall` reaching
+ * `remaining`) bails out with whatever triangles were already clipped rather than looping forever.
+ *
+ * @param outer Outer contour points, treated as closed.
+ * @param holes Each hole's points, treated as closed; every hole is assumed to lie inside `outer` --
+ * `Canvas::fill` establishes that via `classifySubpathsForFill` before calling in.
+ * @return Triangle corners, three `Vec2` per triangle, winding order unspecified (2D fill draws
+ * don't depend on it); empty if `outer` has fewer than 3 usable points.
+ */
+std::vector<Vec2> triangulatePolygonWithHoles(const std::vector<Vec2>& outer,
+		const std::vector<const std::vector<Vec2>*>& holes) {
+	std::vector<Vec2> triangles;
+
+	std::vector<EarClipNode> arena;
+	std::size_t ringStart = buildRing(outer, false, arena);
+	if (ringStart == static_cast<std::size_t>(-1)) {
+		return triangles;
+	}
+
+	/* Every hole ring is built into the arena up front, and only *then* bridged in, sorted by
+	 * ascending leftmost-point X -- bridging them in caller-given order instead is a real bug this
+	 * sort fixes, not a hypothetical: a hole's bridge is computed by ray-casting against whatever is
+	 * in the ring *at that moment*, with no idea a hole bridged later will land in its path, so an
+	 * earlier bridge can stretch straight through the space a later hole is about to occupy --
+	 * corrupting the ring into something ear clipping (which assumes a simple, non-self-intersecting
+	 * polygon) doesn't fail loudly on, but silently clips into wrong triangles for. Processing the
+	 * hole closest to the outer boundary first (smallest leftmost X) rules this out: every hole
+	 * processed afterward has an equal or larger leftmost X, so it can never turn out to have been
+	 * sitting in an earlier hole's already-placed bridge path -- the same ordering earcut-style
+	 * triangulators use. Reproduced by examples/canvasfillrules's two-holes panel: two circular
+	 * holes orbiting diametrically opposite each other, at the orbit angle where both sit near the
+	 * same horizontal line as the outer circle's own `arc` start point, so the first-processed hole's
+	 * bridge cuts straight across where the second is about to be spliced in. */
+	struct HoleEntry {
+		std::size_t ringStart;
+		std::size_t leftmost;
+	};
+	std::vector<HoleEntry> holeEntries;
+	for (const std::vector<Vec2>* hole : holes) {
+		std::size_t holeStart = buildRing(*hole, true, arena);
+		if (holeStart == static_cast<std::size_t>(-1)) {
+			continue;
+		}
+
+		std::size_t leftmost = holeStart;
+		std::size_t p = holeStart;
+		do {
+			if (arena[p].point.x < arena[leftmost].point.x) {
+				leftmost = p;
+			}
+			p = arena[p].next;
+		} while (p != holeStart);
+
+		holeEntries.push_back(HoleEntry{holeStart, leftmost});
+	}
+
+	std::sort(holeEntries.begin(), holeEntries.end(), [&arena](const HoleEntry& a, const HoleEntry& b) {
+		return arena[a.leftmost].point.x < arena[b.leftmost].point.x;
+	});
+
+	for (const HoleEntry& entry : holeEntries) {
+		std::size_t bridge = findHoleBridge(entry.leftmost, ringStart, arena);
+		spliceBridge(bridge, entry.leftmost, arena);
+	}
+
+	std::size_t remaining = 0;
+	{
+		std::size_t p2 = ringStart;
+		do {
+			++remaining;
+			p2 = arena[p2].next;
+		} while (p2 != ringStart);
+	}
+
+	std::size_t node = ringStart;
+	std::size_t stall = 0;
+	while (remaining > 3 && stall < remaining) {
+		std::size_t prev = arena[node].prev;
+		std::size_t next = arena[node].next;
+		const Vec2& a = arena[prev].point;
+		const Vec2& b = arena[node].point;
+		const Vec2& c = arena[next].point;
+
+		bool isEar = signedTriangleArea2(a, b, c) > 0.0f;
+		if (isEar) {
+			std::size_t scan = arena[next].next;
+			while (scan != prev) {
+				if (pointStrictlyInsideTriangle(a, b, c, arena[scan].point)) {
+					isEar = false;
+					break;
+				}
+				scan = arena[scan].next;
+			}
+		}
+
+		if (isEar) {
+			triangles.push_back(a);
+			triangles.push_back(b);
+			triangles.push_back(c);
+
+			arena[prev].next = next;
+			arena[next].prev = prev;
+			--remaining;
+			stall = 0;
+			node = next;
+		} else {
+			node = next;
+			++stall;
+		}
+	}
+
+	if (remaining == 3) {
+		triangles.push_back(arena[arena[node].prev].point);
+		triangles.push_back(arena[node].point);
+		triangles.push_back(arena[arena[node].next].point);
+	}
+
+	return triangles;
+}
+
+/**
+ * @brief Appends a flat triangle list -- from `triangulatePolygonWithHoles` -- to a fill's vertex
+ * list, flat-colored or gradient-sampled, the same per-triangle coloring choice every other fill
+ * path in this file makes.
+ *
+ * @param triangles Triangle corners, three `Vec2` per triangle (`triangulatePolygonWithHoles`'s
+ * return shape).
+ * @param color Color written to every vertex when `gradient` is empty; ignored otherwise.
+ * @param gradient Gradient to sample each triangle's vertices from instead of `color`, or an empty
+ * pointer for a flat fill.
+ * @param globalAlpha Opacity every gradient-sampled color is scaled by; ignored for a flat fill.
+ * @param out Destination vector the triangles are appended to.
+ */
+void appendTrianglesAsFill(const std::vector<Vec2>& triangles, const Color& color,
+		const CanvasGradient* gradient, float globalAlpha, std::vector<Vertex>& out) {
+	if (triangles.size() < 3) {
+		return;
+	}
+
+	/* A triangulation of many pieces (a concave path, a hole-bridged shape) shouldn't spend full
+	 * resolution on each of its already-small triangles -- see gradientSubdivisionsFor. */
+	uint32_t subdivisions = gradient ? gradientSubdivisionsFor(triangles.size() / 3) : 0;
+
+	for (std::size_t i = 0; i + 2 < triangles.size(); i += 3) {
+		if (gradient) {
+			appendGradientTriangle(triangles[i], triangles[i + 1], triangles[i + 2], *gradient,
+					globalAlpha, subdivisions, out);
+		} else {
+			out.emplace_back(triangles[i], color);
+			out.emplace_back(triangles[i + 1], color);
+			out.emplace_back(triangles[i + 2], color);
+		}
+	}
+}
+
+/**
+ * @brief Splits a subpath's points -- plus, if closed, the closing segment back to the first point
+ * -- into the polylines a dash pattern leaves "on", the segmentation `setLineDash`'s real API
+ * counterpart applies before stroking.
+ *
+ * Each returned polyline is open (never `closed`) even when the source subpath was: a dash run that
+ * happens to butt against the subpath's own closing seam is not stitched back together, so a closed,
+ * fully-dashed path always shows a cap at its start point. Every original path point that falls
+ * inside a dash-on run is preserved (not just the run's endpoints), so `stroke()` still applies
+ * `lineJoin`/`miterLimit` at those interior joints -- only the run's two ends are dash-boundary
+ * cuts, finished per the current `lineCap` like any other open endpoint (`buildStrokeVertices`
+ * doesn't distinguish a dash cut from a subpath's own loose end).
+ *
+ * @param points Subpath points, in order.
+ * @param closed `true` to also dash the closing segment from the last point back to the first.
+ * @param dashPattern Alternating on/off lengths; must sum to a positive length (checked by the
+ * caller via `setLineDash`'s validation).
+ * @param dashOffset Distance into the pattern the dashing starts at, in path length units.
+ * @return One polyline per dash-on run, each holding at least 2 points; empty if the pattern sums to
+ * zero or the subpath has fewer than 2 points (including the closing segment).
+ */
+std::vector<std::vector<Vec2>> buildDashedPolylines(const std::vector<Vec2>& points, bool closed,
+		const std::vector<float>& dashPattern, float dashOffset) {
+	std::vector<std::vector<Vec2>> result;
+
+	std::size_t segmentCount = points.size() - 1 + (closed ? 1 : 0);
+	if (points.size() < 2 || segmentCount == 0) {
+		return result;
+	}
+
+	float patternLength = 0.0f;
+	for (float length : dashPattern) {
+		patternLength += length;
+	}
+	if (patternLength <= 0.0f) {
+		return result;
+	}
+
+	/* Normalize the offset into [0, patternLength), then walk the pattern to find which dash it
+	 * lands in and how much of that dash is left -- `remaining` from here on always means "distance
+	 * left to travel before the current on/off state flips". */
+	float pos = std::fmod(dashOffset, patternLength);
+	if (pos < 0.0f) {
+		pos += patternLength;
+	}
+
+	std::size_t dashIndex = 0;
+	while (pos >= dashPattern[dashIndex]) {
+		pos -= dashPattern[dashIndex];
+		dashIndex = (dashIndex + 1) % dashPattern.size();
+	}
+	float remaining = dashPattern[dashIndex] - pos;
+	bool on = (dashIndex % 2) == 0;
+
+	std::vector<Vec2> current;
+	if (on) {
+		current.push_back(points[0]);
+	}
+
+	for (std::size_t i = 0; i < segmentCount; ++i) {
+		const Vec2& a = points[i];
+		const Vec2& b = points[(i + 1) % points.size()];
+
+		float segmentLength = distance(a, b);
+		if (segmentLength <= 0.0f) {
+			continue;
+		}
+
+		float traveled = 0.0f;
+		while (segmentLength - traveled > remaining) {
+			traveled += remaining;
+			Vec2 splitPoint = a + (b - a) * (traveled / segmentLength);
+
+			if (on) {
+				current.push_back(splitPoint);
+				if (current.size() >= 2) {
+					result.push_back(std::move(current));
+				}
+				current.clear();
+			} else {
+				current.clear();
+				current.push_back(splitPoint);
+			}
+
+			on = !on;
+			dashIndex = (dashIndex + 1) % dashPattern.size();
+			remaining = dashPattern[dashIndex];
+		}
+
+		remaining -= (segmentLength - traveled);
+		if (on) {
+			current.push_back(b);
+		}
+	}
+
+	if (on && current.size() >= 2) {
+		result.push_back(std::move(current));
+	}
+
+	return result;
+}
+
+/**
+ * @brief Whether a dash pattern actually cuts a line into runs, or leaves it solid.
+ *
+ * The real API stores whatever `setLineDash` was handed but strokes *solid* whenever the pattern's
+ * lengths sum to zero -- an all-zero list is equivalent to an empty one there. So this, rather than
+ * `lineDash.empty()`, is the test every stroking path makes before reaching for
+ * `buildDashedPolylines`: `setLineDash({0, 0})` passes that setter's validation (nothing negative,
+ * nothing non-finite) and would otherwise dash the line into runs of zero length, drawing nothing
+ * at all where a solid line is expected.
+ *
+ * @param dashPattern Alternating on/off lengths, as `setLineDash` stored them.
+ * @return `true` if the pattern has a positive total length and is worth applying; `false` for an
+ * empty or all-zero one, meaning "stroke solid".
+ */
+bool dashPatternIsActive(const std::vector<float>& dashPattern) {
+	float patternLength = 0.0f;
+	for (float length : dashPattern) {
+		patternLength += length;
+	}
+	return patternLength > 0.0f;
+}
+
+} /* namespace */
+
+Canvas::Canvas(RenderWindow& target) : window(target) {
+	stateStack.push_back(State());
+}
+
+void Canvas::save() {
+	stateStack.push_back(stateStack.back());
+}
+
+void Canvas::restore() {
+	if (stateStack.size() > 1) {
+		stateStack.pop_back();
+	}
+}
+
+void Canvas::resetTransform() {
+	currentState().transform = Mat4::identity();
+}
+
+void Canvas::translate(float x, float y) {
+	State& state = currentState();
+	state.transform = Mat4::translatedBy(state.transform, Vec2(x, y));
+}
+
+void Canvas::rotate(float angleRadians) {
+	State& state = currentState();
+	state.transform = state.transform * Mat4::rotateZ(angleRadians);
+}
+
+void Canvas::scale(float x, float y) {
+	State& state = currentState();
+	state.transform = state.transform * Mat4::scale(Vec3(x, y, 1.0f));
+}
+
+void Canvas::setTransform(const Mat4& matrix) {
+	currentState().transform = matrix;
+}
+
+const Mat4& Canvas::getTransform() const {
+	return currentState().transform;
+}
+
+void Canvas::setFillColor(const Color& color) {
+	State& state = currentState();
+	state.fillColor = color;
+	state.fillGradient.reset();
+}
+
+const Color& Canvas::getFillColor() const {
+	return currentState().fillColor;
+}
+
+void Canvas::setStrokeColor(const Color& color) {
+	State& state = currentState();
+	state.strokeColor = color;
+	state.strokeGradient.reset();
+}
+
+const Color& Canvas::getStrokeColor() const {
+	return currentState().strokeColor;
+}
+
+std::shared_ptr<CanvasGradient> Canvas::createLinearGradient(float x0, float y0, float x1,
+		float y1) {
+	return std::make_shared<CanvasGradient>(x0, y0, x1, y1);
+}
+
+std::shared_ptr<CanvasGradient> Canvas::createRadialGradient(float x0, float y0, float r0,
+		float x1, float y1, float r1) {
+	return std::make_shared<CanvasGradient>(x0, y0, r0, x1, y1, r1);
+}
+
+void Canvas::setFillGradient(const std::shared_ptr<CanvasGradient>& gradient) {
+	currentState().fillGradient = gradient;
+}
+
+const std::shared_ptr<CanvasGradient>& Canvas::getFillGradient() const {
+	return currentState().fillGradient;
+}
+
+void Canvas::setStrokeGradient(const std::shared_ptr<CanvasGradient>& gradient) {
+	currentState().strokeGradient = gradient;
+}
+
+const std::shared_ptr<CanvasGradient>& Canvas::getStrokeGradient() const {
+	return currentState().strokeGradient;
+}
+
+void Canvas::setLineWidth(float width) {
+	currentState().lineWidth = std::max(width, 0.0f);
+}
+
+float Canvas::getLineWidth() const {
+	return currentState().lineWidth;
+}
+
+void Canvas::setLineJoin(LineJoin join) {
+	currentState().lineJoin = join;
+}
+
+LineJoin Canvas::getLineJoin() const {
+	return currentState().lineJoin;
+}
+
+void Canvas::setLineCap(LineCap cap) {
+	currentState().lineCap = cap;
+}
+
+LineCap Canvas::getLineCap() const {
+	return currentState().lineCap;
+}
+
+void Canvas::setMiterLimit(float limit) {
+	currentState().miterLimit = std::max(limit, 1.0f);
+}
+
+float Canvas::getMiterLimit() const {
+	return currentState().miterLimit;
+}
+
+void Canvas::setLineDash(const std::vector<float>& segments) {
+	for (float length : segments) {
+		if (!std::isfinite(length) || length < 0.0f) {
+			return;
+		}
+	}
+
+	State& state = currentState();
+	state.lineDash = segments;
+	if (segments.size() % 2 != 0) {
+		state.lineDash.insert(state.lineDash.end(), segments.begin(), segments.end());
+	}
+}
+
+const std::vector<float>& Canvas::getLineDash() const {
+	return currentState().lineDash;
+}
+
+void Canvas::setLineDashOffset(float offset) {
+	currentState().lineDashOffset = offset;
+}
+
+float Canvas::getLineDashOffset() const {
+	return currentState().lineDashOffset;
+}
+
+void Canvas::setGlobalAlpha(float alpha) {
+	currentState().globalAlpha = std::clamp(alpha, 0.0f, 1.0f);
+}
+
+float Canvas::getGlobalAlpha() const {
+	return currentState().globalAlpha;
+}
+
+void Canvas::setGlobalCompositeOperation(CompositeOperation operation) {
+	currentState().compositeOperation = operation;
+}
+
+CompositeOperation Canvas::getGlobalCompositeOperation() const {
+	return currentState().compositeOperation;
+}
+
+void Canvas::setAntialiasing(bool enabled) {
+	currentState().antialiasingEnabled = enabled;
+}
+
+bool Canvas::isAntialiasingEnabled() const {
+	return currentState().antialiasingEnabled;
+}
+
+void Canvas::fillRect(float x, float y, float width, float height) {
+	const State& state = currentState();
+	submitQuad(Vec2(x, y), Vec2(width, height), withAlpha(state.fillColor), state.fillGradient);
+}
+
+void Canvas::strokeRect(float x, float y, float width, float height) {
+	const State& state = currentState();
+	Color color = withAlpha(state.strokeColor);
+	const std::shared_ptr<CanvasGradient>& gradient = state.strokeGradient;
+	float halfWidth = state.lineWidth * 0.5f;
+	float featherWidth = state.antialiasingEnabled ? antialiasFeatherWidth(state.transform) : 0.0f;
+
+	/* Nothing to stroke at all -- see stroke() for why a zero width has to bail rather than let a
+	 * degenerate geometry through. */
+	if (halfWidth <= 0.0f) {
+		return;
+	}
+
+	bool dashed = dashPatternIsActive(state.lineDash);
+
+	/* The four-quad shortcut at the bottom draws square outer corners and four jointive border
+	 * quads. That is only ever *equivalent* to stroking the rectangle as a path under all four of
+	 * the conditions below, and quietly different under any other:
+	 * - a Miter join is what makes a square corner right; Round and Bevel visibly aren't, and a
+	 *   miterLimit under the ratio a 90-degree turn produces (1 / cos(45 degrees), i.e. sqrt(2))
+	 *   bevels those corners even under Miter,
+	 * - a dash pattern has to cut each border into runs before anything is drawn,
+	 * - an antialiasing feather is extruded from every edge of every quad, including the four
+	 *   seams the quads share with each other, so each one lays a translucent band over its
+	 *   neighbour's fill -- invisible in an opaque color, four visible seams in anything else,
+	 * - and a line wider than the rectangle's shorter side folds the side quads over the top and
+	 *   bottom ones instead of butting against them, double-blending the overlap.
+	 * Everything else goes through the same dash-then-stroke pipeline stroke() uses on an explicit
+	 * rect() path, which handles all four correctly -- and in a single draw call, where the four
+	 * quads cost one per quad as soon as a feather flushes the batch between them. */
+	constexpr float RECT_CORNER_MITER_RATIO = 1.4142136f;
+	bool squareCornersMatchTheJoin = state.lineJoin == LineJoin::Miter
+			&& state.miterLimit >= RECT_CORNER_MITER_RATIO;
+	bool quadsStayJointive = state.lineWidth <= std::min(std::abs(width), std::abs(height));
+
+	if (dashed || featherWidth > 0.0f || !squareCornersMatchTheJoin || !quadsStayJointive) {
+		std::vector<Vec2> corners = { Vec2(x, y), Vec2(x + width, y), Vec2(x + width, y + height),
+				Vec2(x, y + height) };
+
+		std::vector<Vertex>& vertices = scratchVertices;
+		vertices.clear();
+		if (!dashed) {
+			buildStrokeVertices(corners, true, halfWidth, state.lineJoin, state.lineCap,
+					state.miterLimit, color, gradient.get(), state.globalAlpha, featherWidth,
+					vertices);
+		} else {
+			for (const std::vector<Vec2>& dash : buildDashedPolylines(corners, true, state.lineDash,
+					state.lineDashOffset)) {
+				buildStrokeVertices(dash, false, halfWidth, state.lineJoin, state.lineCap,
+						state.miterLimit, color, gradient.get(), state.globalAlpha, featherWidth,
+						vertices);
+			}
+		}
+
+		submitVertices(vertices);
+		return;
+	}
+
+	submitQuad(Vec2(x - halfWidth, y - halfWidth), Vec2(width + state.lineWidth, state.lineWidth),
+			color, gradient);
+	submitQuad(Vec2(x - halfWidth, y + height - halfWidth),
+			Vec2(width + state.lineWidth, state.lineWidth), color, gradient);
+	submitQuad(Vec2(x - halfWidth, y + halfWidth), Vec2(state.lineWidth, height - state.lineWidth),
+			color, gradient);
+	submitQuad(Vec2(x + width - halfWidth, y + halfWidth),
+			Vec2(state.lineWidth, height - state.lineWidth), color, gradient);
+}
+
+void Canvas::submitQuad(const Vec2& topLeft, const Vec2& size, const Color& flatColor,
+		const std::shared_ptr<CanvasGradient>& gradient) {
+	const State& state = currentState();
+	float featherWidth = state.antialiasingEnabled ? antialiasFeatherWidth(state.transform) : 0.0f;
+
+	/* The one path in this file that keeps RenderWindow's quad batching: no gradient mesh and no
+	 * feather means the whole quad is one drawQuad, which joins the pending batch instead of
+	 * ending it. Every other path below builds vertices and submits them through drawPrimitives,
+	 * which flushes that batch on its way in. */
+	if (!gradient && featherWidth <= 0.0f) {
+		window.drawQuad(Mat4::translatedBy(state.transform, topLeft), size,
+				blendReadyColor(flatColor), nullptr, nullptr,
+				blendModeFor(state.compositeOperation));
+		return;
+	}
+
+	Vec2 topRight = topLeft + Vec2(size.x, 0.0f);
+	Vec2 bottomRight = topLeft + size;
+	Vec2 bottomLeft = topLeft + Vec2(0.0f, size.y);
+	std::vector<Vec2> corners = { topLeft, topRight, bottomRight, bottomLeft };
+
+	std::vector<Vertex>& vertices = scratchVertices;
+	vertices.clear();
+	if (gradient) {
+		/* A quad is always 2 base triangles, so gradientSubdivisionsFor's scaling always resolves
+		 * to the full GRADIENT_MESH_RESOLUTION here -- passed directly rather than through it.
+		 * That only holds because a quad reaches this as *one* shape: strokeRect's four border
+		 * quads no longer come through here whenever they would need a feather, which is what used
+		 * to turn a gradient rectangle outline into four separate full-resolution meshes. */
+		appendGradientTriangle(topLeft, topRight, bottomRight, *gradient, state.globalAlpha,
+				GRADIENT_MESH_RESOLUTION, vertices);
+		appendGradientTriangle(topLeft, bottomRight, bottomLeft, *gradient, state.globalAlpha,
+				GRADIENT_MESH_RESOLUTION, vertices);
+	} else {
+		/* The feather below has to go through drawPrimitives, and drawPrimitives flushes the
+		 * pending quad batch anyway -- so the quad rides along in the same vertex run rather than
+		 * being batched only to have the very next call end the batch for it. One draw call for
+		 * the pair, where splitting them costs two. */
+		vertices.reserve(vertices.size() + 6 + corners.size() * 6);
+		vertices.emplace_back(topLeft, flatColor);
+		vertices.emplace_back(topRight, flatColor);
+		vertices.emplace_back(bottomRight, flatColor);
+		vertices.emplace_back(topLeft, flatColor);
+		vertices.emplace_back(bottomRight, flatColor);
+		vertices.emplace_back(bottomLeft, flatColor);
+	}
+
+	appendPolygonAntialiasing(corners, flatColor, gradient.get(), state.globalAlpha, featherWidth,
+			false, vertices);
+
+	submitVertices(vertices);
+}
+
+void Canvas::submitVertices(std::vector<Vertex>& vertices) {
+	if (vertices.empty()) {
+		return;
+	}
+
+	const State& state = currentState();
+	if (expectsPremultipliedSource(state.compositeOperation)) {
+		premultiplyVertices(vertices);
+	}
+
+	window.drawPrimitives(state.transform, vertices.data(), vertices.size(),
+			PrimitiveType::Triangles, nullptr, blendModeFor(state.compositeOperation));
+}
+
+Color Canvas::blendReadyColor(const Color& color) const {
+	return expectsPremultipliedSource(currentState().compositeOperation) ? premultiplied(color)
+			: color;
+}
+
+void Canvas::clearRect(float x, float y, float width, float height) {
+	const State& state = currentState();
+	window.drawQuad(Mat4::translatedBy(state.transform, Vec2(x, y)), Vec2(width, height),
+			Color::NO_COLOR, nullptr, nullptr, BlendMode::NONE);
+}
+
+void Canvas::beginPath() {
+	subpaths.clear();
+}
+
+void Canvas::moveTo(float x, float y) {
+	subpaths.push_back(Subpath());
+	subpaths.back().points.emplace_back(x, y);
+}
+
+void Canvas::lineTo(float x, float y) {
+	if (subpaths.empty()) {
+		moveTo(x, y);
+		return;
+	}
+
+	subpaths.back().points.emplace_back(x, y);
+}
+
+void Canvas::arc(float x, float y, float radius, float startAngle, float endAngle,
+		bool counterclockwise) {
+	std::vector<Vec2> arcPoints = buildEllipseArcPoints(x, y, radius, radius, 0.0f, startAngle,
+			endAngle, counterclockwise);
+
+	if (subpaths.empty()) {
+		subpaths.push_back(Subpath());
+	}
+	subpaths.back().points.insert(subpaths.back().points.end(), arcPoints.begin(), arcPoints.end());
+}
+
+void Canvas::ellipse(float x, float y, float radiusX, float radiusY, float rotation,
+		float startAngle, float endAngle, bool counterclockwise) {
+	std::vector<Vec2> arcPoints = buildEllipseArcPoints(x, y, radiusX, radiusY, rotation,
+			startAngle, endAngle, counterclockwise);
+
+	if (subpaths.empty()) {
+		subpaths.push_back(Subpath());
+	}
+	subpaths.back().points.insert(subpaths.back().points.end(), arcPoints.begin(), arcPoints.end());
+}
+
+void Canvas::quadraticCurveTo(float controlX, float controlY, float x, float y) {
+	if (subpaths.empty()) {
+		moveTo(x, y);
+		return;
+	}
+
+	Vec2 start = subpaths.back().points.back();
+	std::vector<Vec2> curvePoints = buildQuadraticBezierPoints(start, Vec2(controlX, controlY),
+			Vec2(x, y));
+	subpaths.back().points.insert(subpaths.back().points.end(), curvePoints.begin(), curvePoints.end());
+}
+
+void Canvas::bezierCurveTo(float control1X, float control1Y, float control2X, float control2Y,
+		float x, float y) {
+	if (subpaths.empty()) {
+		moveTo(x, y);
+		return;
+	}
+
+	Vec2 start = subpaths.back().points.back();
+	std::vector<Vec2> curvePoints = buildCubicBezierPoints(start, Vec2(control1X, control1Y),
+			Vec2(control2X, control2Y), Vec2(x, y));
+	subpaths.back().points.insert(subpaths.back().points.end(), curvePoints.begin(), curvePoints.end());
+}
+
+void Canvas::rect(float x, float y, float width, float height) {
+	subpaths.push_back(Subpath());
+	Subpath& subpath = subpaths.back();
+	subpath.points.emplace_back(x, y);
+	subpath.points.emplace_back(x + width, y);
+	subpath.points.emplace_back(x + width, y + height);
+	subpath.points.emplace_back(x, y + height);
+	subpath.closed = true;
+
+	startSubpathAfterClose();
+}
+
+void Canvas::roundRect(float x, float y, float width, float height, float radius) {
+	float maxRadius = 0.5f * std::min(std::abs(width), std::abs(height));
+	float r = std::clamp(radius, 0.0f, maxRadius);
+
+	subpaths.push_back(Subpath());
+	Subpath& subpath = subpaths.back();
+
+	if (r <= 0.0f) {
+		subpath.points = { Vec2(x, y), Vec2(x + width, y), Vec2(x + width, y + height),
+				Vec2(x, y + height) };
+	} else {
+		/* One quarter-circle arc per corner, walked clockwise from the top-right -- the same
+		 * winding order rect() uses -- so the four arcs plus the straight edges implied between
+		 * them (the same "implicit segment to the next point" rule arc() relies on) trace a
+		 * continuous rounded outline. */
+		auto appendCorner = [&](float cx, float cy, float startAngle, float endAngle) {
+			std::vector<Vec2> corner = buildEllipseArcPoints(cx, cy, r, r, 0.0f, startAngle,
+					endAngle, false);
+			subpath.points.insert(subpath.points.end(), corner.begin(), corner.end());
+		};
+
+		appendCorner(x + width - r, y + r, -PI * 0.5f, 0.0f);
+		appendCorner(x + width - r, y + height - r, 0.0f, PI * 0.5f);
+		appendCorner(x + r, y + height - r, PI * 0.5f, PI);
+		appendCorner(x + r, y + r, PI, PI * 1.5f);
+	}
+
+	subpath.closed = true;
+
+	startSubpathAfterClose();
+}
+
+void Canvas::closePath() {
+	if (subpaths.empty()) {
+		return;
+	}
+
+	subpaths.back().closed = true;
+	startSubpathAfterClose();
+}
+
+void Canvas::startSubpathAfterClose() {
+	if (subpaths.empty() || subpaths.back().points.empty()) {
+		return;
+	}
+
+	Vec2 firstPoint = subpaths.back().points.front();
+	subpaths.push_back(Subpath());
+	subpaths.back().points.push_back(firstPoint);
+}
+
+void Canvas::fill(FillRule rule) {
+	const State& state = currentState();
+	Color color = withAlpha(state.fillColor);
+	const CanvasGradient* gradient = state.fillGradient.get();
+	float featherWidth = state.antialiasingEnabled ? antialiasFeatherWidth(state.transform) : 0.0f;
+
+	/* Pointers into `subpaths`, not copies of it: neither the classification nor the triangulation
+	 * below writes to a point, and this runs on every fill of every frame. */
+	std::vector<const std::vector<Vec2>*>& pathPoints = scratchPathPoints;
+	pathPoints.clear();
+	pathPoints.reserve(subpaths.size());
+	for (const Subpath& subpath : subpaths) {
+		pathPoints.push_back(&subpath.points);
+	}
+	FillClassification classification = classifySubpathsForFill(pathPoints, rule);
+
+	std::vector<Vertex>& vertices = scratchVertices;
+	vertices.clear();
+	for (std::size_t i = 0; i < pathPoints.size(); ++i) {
+		if (classification.isHole[i]) {
+			continue;
+		}
+
+		std::vector<const std::vector<Vec2>*> holes;
+		for (std::size_t j = 0; j < pathPoints.size(); ++j) {
+			if (classification.isHole[j] && classification.parent[j] == i) {
+				holes.push_back(pathPoints[j]);
+			}
+		}
+
+		std::vector<Vec2> triangles = triangulatePolygonWithHoles(*pathPoints[i], holes);
+		appendTrianglesAsFill(triangles, color, gradient, state.globalAlpha, vertices);
+	}
+
+	for (std::size_t i = 0; i < pathPoints.size(); ++i) {
+		appendPolygonAntialiasing(*pathPoints[i], color, gradient, state.globalAlpha, featherWidth,
+				classification.isHole[i], vertices);
+	}
+
+	submitVertices(vertices);
+}
+
+void Canvas::stroke() {
+	const State& state = currentState();
+	Color color = withAlpha(state.strokeColor);
+	const CanvasGradient* gradient = state.strokeGradient.get();
+	float halfWidth = state.lineWidth * 0.5f;
+	float featherWidth = state.antialiasingEnabled ? antialiasFeatherWidth(state.transform) : 0.0f;
+
+	/* A zero line width draws nothing, matching a real canvas -- which won't even store a
+	 * non-positive `lineWidth`, where this engine clamps it (see `setLineWidth`). Bailing here
+	 * rather than letting the geometry through matters because of the antialiasing feather: the
+	 * segment quads do collapse to zero area and disappear on their own, but the two feather bands
+	 * along them don't -- each starts at full alpha on the centre line and fades outward, so a
+	 * width of 0 would draw a blurred line about two pixels wide instead of nothing. */
+	if (halfWidth <= 0.0f) {
+		return;
+	}
+
+	bool dashed = dashPatternIsActive(state.lineDash);
+
+	std::vector<Vertex>& vertices = scratchVertices;
+	vertices.clear();
+	for (const Subpath& subpath : subpaths) {
+		if (subpath.points.size() < 2) {
+			continue;
+		}
+
+		if (!dashed) {
+			buildStrokeVertices(subpath.points, subpath.closed, halfWidth, state.lineJoin,
+					state.lineCap, state.miterLimit, color, gradient, state.globalAlpha,
+					featherWidth, vertices);
+			continue;
+		}
+
+		for (const std::vector<Vec2>& dash : buildDashedPolylines(subpath.points, subpath.closed,
+				state.lineDash, state.lineDashOffset)) {
+			buildStrokeVertices(dash, false, halfWidth, state.lineJoin, state.lineCap,
+					state.miterLimit, color, gradient, state.globalAlpha, featherWidth, vertices);
+		}
+	}
+
+	submitVertices(vertices);
+}
+
+void Canvas::drawImage(const std::shared_ptr<Texture2D>& texture, float dx, float dy) {
+	if (!texture) {
+		return;
+	}
+
+	drawImage(texture, dx, dy, static_cast<float>(texture->getWidth()),
+			static_cast<float>(texture->getHeight()));
+}
+
+void Canvas::drawImage(const std::shared_ptr<Texture2D>& texture, float dx, float dy, float dWidth,
+		float dHeight) {
+	if (!texture) {
+		return;
+	}
+
+	const State& state = currentState();
+	window.drawQuad(Mat4::translatedBy(state.transform, Vec2(dx, dy)), Vec2(dWidth, dHeight),
+			blendReadyColor(withAlpha(Color::WHITE)), texture, nullptr,
+			blendModeFor(state.compositeOperation));
+}
+
+void Canvas::drawImage(const std::shared_ptr<Texture2D>& texture, float sx, float sy, float sWidth,
+		float sHeight, float dx, float dy, float dWidth, float dHeight) {
+	if (!texture) {
+		return;
+	}
+
+	const State& state = currentState();
+	float texWidth = static_cast<float>(texture->getWidth());
+	float texHeight = static_cast<float>(texture->getHeight());
+
+	Vec2 texCoordMin(texWidth > 0.0f ? sx / texWidth : 0.0f,
+			texHeight > 0.0f ? sy / texHeight : 0.0f);
+	Vec2 texCoordMax(texWidth > 0.0f ? (sx + sWidth) / texWidth : 1.0f,
+			texHeight > 0.0f ? (sy + sHeight) / texHeight : 1.0f);
+
+	window.drawQuad(Mat4::translatedBy(state.transform, Vec2(dx, dy)), Vec2(dWidth, dHeight),
+			blendReadyColor(withAlpha(Color::WHITE)), texture, nullptr,
+			blendModeFor(state.compositeOperation), texCoordMin, texCoordMax);
+}
+
+void Canvas::setFont(const std::shared_ptr<Font>& font) {
+	currentState().font = font;
+}
+
+const std::shared_ptr<Font>& Canvas::getFont() const {
+	return currentState().font;
+}
+
+void Canvas::setCharacterSize(float size) {
+	currentState().characterSize = size;
+}
+
+float Canvas::getCharacterSize() const {
+	return currentState().characterSize;
+}
+
+void Canvas::setTextAlign(TextAlign align) {
+	currentState().textAlign = align;
+}
+
+TextAlign Canvas::getTextAlign() const {
+	return currentState().textAlign;
+}
+
+void Canvas::setTextBaseline(TextBaseline baseline) {
+	currentState().textBaseline = baseline;
+}
+
+TextBaseline Canvas::getTextBaseline() const {
+	return currentState().textBaseline;
+}
+
+void Canvas::fillText(const std::string& text, float x, float y) {
+	const State& state = currentState();
+	if (!state.font || !state.font->isValid()) {
+		return;
+	}
+
+	float scale = state.characterSize / Font::BAKED_PIXEL_HEIGHT;
+	Color color = blendReadyColor(withAlpha(state.fillColor));
+	BlendMode blendMode = blendModeFor(state.compositeOperation);
+
+	float startX = x;
+	if (state.textAlign != TextAlign::Left) {
+		startX += textAlignOffset(state.textAlign, measureText(text).width);
+	}
+	float baselineY = y + textBaselineOffset(state.textBaseline, *state.font, scale);
+
+	/* pen.y sits exactly on the baseline, matching Text::draw's convention (glyph->bearing is
+	 * baseline-relative, negative for the part of a glyph above it) -- unlike that stray
+	 * "- ascent" this replaced, which put the baseline a whole ascent below y instead of at it,
+	 * silently contradicting this function's own "y is the baseline" doc above. Undetected before
+	 * now because every existing fillText test used generous region scans rather than checking
+	 * where the baseline itself actually fell.
+	 *
+	 * Unlike Text (which treats '\n' as a line break), a codepoint with no baked glyph -- '\n'
+	 * included -- is simply skipped without moving the pen down, matching the real fillText: it
+	 * lays a string out on one line, full stop. */
+	Vec2 pen(startX, baselineY);
+	for (char32_t codepoint : decodeUtf8(text)) {
+		const Font::Glyph* glyph = state.font->getGlyph(codepoint);
+		if (!glyph) {
+			continue;
+		}
+
+		Vec2 topLeft = pen + glyph->bearing * scale;
+		Mat4 glyphTransform = Mat4::translatedBy(state.transform, topLeft);
+		window.drawQuad(glyphTransform, glyph->size * scale, color, state.font->getTexture(),
+				nullptr, blendMode, glyph->texCoordMin, glyph->texCoordMax);
+
+		pen.x += glyph->advance * scale;
+	}
+}
+
+Canvas::TextMetrics Canvas::measureText(const std::string& text) const {
+	const State& state = currentState();
+
+	TextMetrics metrics;
+	if (!state.font || !state.font->isValid()) {
+		return metrics;
+	}
+
+	float scale = state.characterSize / Font::BAKED_PIXEL_HEIGHT;
+	for (char32_t codepoint : decodeUtf8(text)) {
+		const Font::Glyph* glyph = state.font->getGlyph(codepoint);
+		if (!glyph) {
+			continue;
+		}
+
+		metrics.width += glyph->advance * scale;
+	}
+
+	return metrics;
+}
+
+Canvas::State& Canvas::currentState() {
+	return stateStack.back();
+}
+
+const Canvas::State& Canvas::currentState() const {
+	return stateStack.back();
+}
+
+Color Canvas::withAlpha(const Color& color) const {
+	return Color(color.r, color.g, color.b,
+			static_cast<uint8_t>(static_cast<float>(color.a) * currentState().globalAlpha));
+}
+
+} /* namespace gl2d */

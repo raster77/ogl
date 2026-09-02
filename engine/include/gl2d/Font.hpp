@@ -18,7 +18,7 @@ namespace gl2d {
  * fixed pixel size (`BAKED_PIXEL_HEIGHT`): `Text::setCharacterSize` reaches any other size by
  * scaling this baked geometry rather than rebaking, so very large character sizes blur like an
  * upscaled bitmap font instead of staying crisp. That range is printable ASCII plus Latin-1
- * Supplement (through `U+00FF`/`'ÿ'`), covering accented Western European letters (é, à, ù, ç, ü,
+ * Supplement (through `U+00FF`/`'Ã¿'`), covering accented Western European letters (Ã©, Ã , Ã¹, Ã§, Ã¼,
  * ...) alongside plain ASCII; it wastes a handful of atlas slots on Latin-1's non-printable
  * `U+0080`-`U+009F` block (baked the same harmless way an unbaked/inkless codepoint like `' '`
  * already is) rather than special-casing a gap in an otherwise contiguous range. A codepoint outside
@@ -34,7 +34,7 @@ public:
 	static constexpr char32_t FIRST_CODEPOINT = 32;
 
 	/** @brief Number of codepoints baked into the atlas: printable ASCII plus Latin-1 Supplement, up
-	 * to and including `U+00FF`/`'ÿ'`. */
+	 * to and including `U+00FF`/`'Ã¿'`. */
 	static constexpr uint32_t CODEPOINT_COUNT = 224;
 
 	/**
@@ -116,11 +116,21 @@ public:
 	 */
 	float getAscent() const;
 
+	/**
+	 * @brief Gets the baseline's distance from the bottom of a line.
+	 *
+	 * @return Descent, in pixels, at `BAKED_PIXEL_HEIGHT` -- negative (the bottom of a line sits
+	 * below the baseline), matching the sign `stbtt_GetScaledFontVMetrics` returns and `getLineHeight`
+	 * already relies on (`lineHeight = ascent - descent + lineGap`).
+	 */
+	float getDescent() const;
+
 private:
 	std::shared_ptr<Texture2D> texture;
 	std::vector<Glyph> glyphs;
 	float lineHeight;
 	float ascent;
+	float descent;
 };
 
 } /* namespace gl2d */

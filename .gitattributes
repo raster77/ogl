@@ -1,0 +1,17 @@
+# Line endings.
+#
+# This repo is worked on from both Linux and MSYS2/Git Bash (see mingw-build.txt), and an editor
+# that saves a file back with CRLF turns its next commit into a whole-file diff -- every line
+# rewritten, `git blame` pointing at that commit for all of them. That happened to
+# engine/CMakeLists.txt, engine/include/gl2d/Gl2d.hpp and engine/include/gl2d/PostProcessEffect.hpp
+# (the last one had *no* real change at all, only the CRLF). Normalizing to LF on the way into the
+# repository, and checking out LF everywhere, stops it from recurring.
+* text=auto eol=lf
+
+# Binary assets git must never look inside, whatever the extension heuristics decide.
+*.png binary
+*.jpg binary
+*.ico binary
+*.icns binary
+*.ttf binary
+*.otf binary
