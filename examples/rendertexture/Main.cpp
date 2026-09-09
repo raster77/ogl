@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <optional>
 
 /*
@@ -45,16 +46,19 @@ int main() {
 	gl2d::Vec2 windowSize(static_cast<float>(window.getWidth()), static_cast<float>(window.getHeight()));
 	gl2d::Vec2 center = windowSize * 0.5f;
 
-	/* Window-sized, so the full-screen sprite below fills the window exactly; a resized window
-	 * would need a new RenderTexture of the new size to keep matching it. */
-	gl2d::RenderTexture sceneTexture(static_cast<uint32_t>(windowSize.x), static_cast<uint32_t>(windowSize.y));
+	/* Window-sized, so the full-screen sprite below fills the window exactly. Kept in a unique_ptr --
+	 * RenderTexture has neither copy nor move -- so a resize (a fullscreen switch included) can
+	 * replace it with one matching the new size instead of leaving the old resolution stretched or
+	 * letterboxed. */
+	auto sceneTexture = std::make_unique<gl2d::RenderTexture>(static_cast<uint32_t>(windowSize.x),
+			static_cast<uint32_t>(windowSize.y));
 
 	auto postProcessShader = std::make_shared<gl2d::Shader>(gl2d::RenderWindow::getDefaultVertexSource(),
 			POST_PROCESS_FRAGMENT_SOURCE);
 
-	gl2d::Sprite fullScreenSprite(sceneTexture.getTexture());
+	gl2d::Sprite fullScreenSprite(sceneTexture->getTexture());
 
-	gl2d::Sprite minimapSprite(sceneTexture.getTexture());
+	gl2d::Sprite minimapSprite(sceneTexture->getTexture());
 	minimapSprite.setScale(gl2d::Vec2(0.2f, 0.2f));
 	minimapSprite.setPosition(gl2d::Vec2(20.0f, 20.0f));
 
@@ -76,6 +80,29 @@ int main() {
 			} else if (const auto* key = event->getIf<gl2d::Event::KeyPressed>()) {
 				if (key->code == gl2d::Keyboard::Key::Escape) {
 					window.close();
+				} else if (key->code == gl2d::Keyboard::Key::F11) {
+					window.toggleFullscreen();
+				}
+			} else if (const auto* resized = event->getIf<gl2d::Event::Resized>()) {
+				/* The active view doesn't auto-follow a resize by design (see
+				 * RenderWindow::setView), and sceneTexture is a fixed-size offscreen target -- both
+				 * need to be brought back in step with the window, which a fullscreen switch resizes
+				 * exactly like an ordinary one. A minimized window reports 0x0 (see
+				 * RenderWindow::framebufferSizeCallback); skip that rather than fail the
+				 * RenderTexture allocation for nothing. */
+				if (resized->width > 0 && resized->height > 0) {
+					window.setView(window.getDefaultView());
+
+					windowSize = gl2d::Vec2(static_cast<float>(resized->width),
+							static_cast<float>(resized->height));
+					center = windowSize * 0.5f;
+
+					sceneTexture = std::make_unique<gl2d::RenderTexture>(
+							static_cast<uint32_t>(windowSize.x), static_cast<uint32_t>(windowSize.y));
+					fullScreenSprite.setTexture(sceneTexture->getTexture());
+					minimapSprite.setTexture(sceneTexture->getTexture());
+
+					square.setPosition(center);
 				}
 			}
 		}
@@ -86,10 +113,10 @@ int main() {
 		orbiter.setPosition(center + gl2d::Vec2(std::cos(time), std::sin(time)) * 220.0f);
 
 		/* The scene, drawn off-screen. */
-		window.clear(sceneTexture, gl2d::Color(20, 20, 28));
+		window.clear(*sceneTexture, gl2d::Color(20, 20, 28));
 		window.draw(square);
 		window.draw(orbiter);
-		window.display(sceneTexture);
+		window.display(*sceneTexture);
 
 		/* Presented through a post-process pass, plus a raw thumbnail sampling the same texture. */
 		window.clear(gl2d::Color::BLACK);

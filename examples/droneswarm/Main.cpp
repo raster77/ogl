@@ -472,10 +472,19 @@ int main() {
 					windowSize = gl2d::Vec2(static_cast<float>(resized->width), static_cast<float>(resized->height));
 					swarmView.setSize(windowSize * VIEW_ZOOM_OUT);
 					chain.setView(swarmView);
+
+					/* The window's own active view doesn't auto-follow a resize by design (see
+					 * RenderWindow::setView) -- titleText/phaseText/fpsText are drawn straight onto
+					 * the window, not through the chain, so without this they'd stay pinned to the
+					 * pre-resize 1280x720 view and drift or disappear once fullscreen changes the
+					 * framebuffer size, the same way the FPS text did in examples/sandbox. */
+					window.setView(window.getDefaultView());
 				}
 			} else if (const auto* key = event->getIf<gl2d::Event::KeyPressed>()) {
 				if (key->code == gl2d::Keyboard::Key::Escape) {
 					window.close();
+				} else if (key->code == gl2d::Keyboard::Key::F11) {
+					window.toggleFullscreen();
 				}
 			}
 		}

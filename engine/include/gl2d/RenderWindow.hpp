@@ -55,15 +55,25 @@ struct WindowProps {
 	uint32_t maxQuads;
 
 	/**
+	 * @brief Whether the window starts in fullscreen mode instead of windowed.
+	 *
+	 * Fullscreen fills the primary monitor at its current video mode (resolution and refresh rate)
+	 * rather than `width`/`height`, which are still used as the windowed size to fall back to --
+	 * see `RenderWindow::setFullscreen`.
+	 */
+	bool fullscreen;
+
+	/**
 	 * @brief Builds a set of window properties.
 	 *
 	 * @param title Window title, shown in the title bar.
 	 * @param width Initial window width, in pixels.
 	 * @param height Initial window height, in pixels.
 	 * @param maxQuads Quads per batch; see the member's documentation.
+	 * @param fullscreen Whether the window starts in fullscreen mode; see the member's documentation.
 	 */
 	WindowProps(const std::string& title = "gl2d", int width = 1280, int height = 720,
-			uint32_t maxQuads = 10000);
+			uint32_t maxQuads = 10000, bool fullscreen = false);
 };
 
 /**
@@ -180,6 +190,37 @@ public:
 	 * @return The native `GLFWwindow` pointer.
 	 */
 	GLFWwindow* getNativeWindow() const;
+
+	/**
+	 * @brief Switches between windowed and fullscreen mode.
+	 *
+	 * Fullscreen fills the primary monitor at its current video mode (resolution and refresh rate).
+	 * Switching to windowed restores the position and size the window had just before it last went
+	 * fullscreen -- captured automatically, so a caller never needs to save it itself. A no-op if the
+	 * window failed to create, or if `fullscreenEnabled` already matches the current mode.
+	 *
+	 * Triggers the same `framebufferSizeCallback`/`Event::Resized` path an ordinary resize does, so
+	 * `getWidth()`/`getHeight()`, the default view and the active viewport all follow the switch --
+	 * see `framebufferSizeCallback`.
+	 *
+	 * @param fullscreenEnabled `true` to go fullscreen, `false` to return to windowed mode.
+	 */
+	void setFullscreen(bool fullscreenEnabled);
+
+	/**
+	 * @brief Tells whether the window is currently fullscreen.
+	 *
+	 * @return `true` if fullscreen, `false` if windowed.
+	 */
+	bool isFullscreen() const;
+
+	/**
+	 * @brief Toggles between windowed and fullscreen mode.
+	 *
+	 * Equivalent to `setFullscreen(!isFullscreen())` -- the common case of wiring a single key (e.g.
+	 * F11) to switch modes without the caller tracking the current one itself.
+	 */
+	void toggleFullscreen();
 
 	/**
 	 * @brief Sets the view (2D camera) used to transform subsequently drawn geometry.
@@ -1138,6 +1179,16 @@ private:
 	 * framebufferSizeCallback and initialized once in create(). */
 	int framebufferWidth = 0;
 	int framebufferHeight = 0;
+
+	/* Whether the window is currently fullscreen, and the windowed position/size to restore when
+	 * leaving it -- glfwSetWindowMonitor doesn't remember either on its own. windowedX/Y/Width/Height
+	 * are captured by setFullscreen right before switching to fullscreen, so they always hold the
+	 * window's most recent windowed geometry rather than whatever WindowProps started it at. */
+	bool fullscreen = false;
+	int windowedX = 0;
+	int windowedY = 0;
+	int windowedWidth = 0;
+	int windowedHeight = 0;
 
 	/* Frame rate cap: 0 means uncapped. lastFrameTime is the timestamp display() last finished at
 	 * (glfwGetTime()), used to measure how long the just-finished frame took before deciding how

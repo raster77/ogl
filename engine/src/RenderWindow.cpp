@@ -18,8 +18,9 @@ int RenderWindow::windowCount = 0;
 bool RenderWindow::glfwInitialized = false;
 const RenderWindow* RenderWindow::currentContextWindow = nullptr;
 
-WindowProps::WindowProps(const std::string& title, int width, int height, uint32_t maxQuads) :
-		title(title), width(width), height(height), maxQuads(maxQuads) {
+WindowProps::WindowProps(const std::string& title, int width, int height, uint32_t maxQuads,
+		bool fullscreen) :
+		title(title), width(width), height(height), maxQuads(maxQuads), fullscreen(fullscreen) {
 }
 
 /**
@@ -503,6 +504,17 @@ RenderWindow::RenderWindow(const WindowProps& props) :
 		return;
 	}
 
+	/* Before the views are derived: the framebuffer callback this fires refreshes defaultView but
+	 * deliberately leaves the active one alone, and at construction there is no caller camera to
+	 * preserve -- deriving afterwards would leave currentView sized to the windowed dimensions. */
+	if (props.fullscreen) {
+		setFullscreen(true);
+
+		/* The callback is not guaranteed to have run by the time glfwSetWindowMonitor returns, and
+		 * getWidth()/getHeight() below read what it would have stored. */
+		glfwGetFramebufferSize(nativeWindow, &framebufferWidth, &framebufferHeight);
+	}
+
 	defaultView = viewForSize(getWidth(), getHeight());
 	currentView = defaultView;
 	updateCullBounds(currentView);
@@ -765,6 +777,64 @@ int RenderWindow::getHeight() const {
 
 GLFWwindow* RenderWindow::getNativeWindow() const {
 	return nativeWindow;
+}
+
+void RenderWindow::setFullscreen(bool fullscreenEnabled) {
+	if (!nativeWindow || fullscreenEnabled == fullscreen) {
+		return;
+	}
+
+	makeContextCurrent();
+
+	/* Same reason setView flushes: the framebuffer callback this switch fires resets glViewport, and
+	 * quads batched beforehand were submitted against the previous size. Unlike an OS-driven resize,
+	 * which arrives inside pollEvent, this is caller-invoked and can land between two draws. */
+	flushQuadBatch();
+
+	if (fullscreenEnabled) {
+		/* Only the fullscreen direction needs a monitor; going back to windowed must stay possible
+		 * even when the primary one has just been unplugged, or the window would be stuck. */
+		GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+		if (!monitor) {
+			std::cerr << "[gl2d] no primary monitor available; cannot switch to fullscreen"
+					<< std::endl;
+			return;
+		}
+
+		/* glfwGetVideoMode returns null if the query fails, or if the monitor was disconnected
+		 * between the two calls -- the very race the check above anticipates. */
+		const GLFWvidmode* mode = glfwGetVideoMode(monitor);
+		if (!mode) {
+			std::cerr << "[gl2d] no video mode available for the primary monitor; cannot switch to "
+					"fullscreen" << std::endl;
+			return;
+		}
+
+		/* Captured here rather than once at construction, so a window the user has since moved or
+		 * resized restores to where it actually was, not where WindowProps first put it. */
+		glfwGetWindowPos(nativeWindow, &windowedX, &windowedY);
+		glfwGetWindowSize(nativeWindow, &windowedWidth, &windowedHeight);
+
+		glfwSetWindowMonitor(nativeWindow, monitor, 0, 0, mode->width, mode->height,
+				mode->refreshRate);
+	} else {
+		glfwSetWindowMonitor(nativeWindow, nullptr, windowedX, windowedY, windowedWidth,
+				windowedHeight, 0);
+	}
+
+	fullscreen = fullscreenEnabled;
+
+	/* glfwSetWindowMonitor can drop the swap interval when it changes the window's monitor/refresh
+	 * rate (observed on Windows); reapplying keeps setVSync's contract intact across the switch. */
+	glfwSwapInterval(vSync ? 1 : 0);
+}
+
+bool RenderWindow::isFullscreen() const {
+	return fullscreen;
+}
+
+void RenderWindow::toggleFullscreen() {
+	setFullscreen(!fullscreen);
 }
 
 void RenderWindow::setView(const View& newView) {

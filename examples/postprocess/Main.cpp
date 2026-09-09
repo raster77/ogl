@@ -33,6 +33,7 @@
  *   P   palette swap (luminance-indexed retro palette LUT)
  *   C   hold to bypass the chain and compare against the unprocessed scene
  *   H   toggle this help overlay
+ *   F11 toggle fullscreen
  *   Escape   quit
  *
  * Fixed pipeline order regardless of which are on (see rebuildChain): glow first (its bright-pass
@@ -407,6 +408,7 @@ static const char* HELP_TEXT =
 	"\n"
 	"C  Hold: bypass chain (compare)\n"
 	"H  Toggle this help\n"
+	"F11  Toggle fullscreen\n"
 	"Escape  Quit";
 
 static unsigned char toByte(float normalized) {
@@ -592,10 +594,20 @@ int main() {
 					center = windowSize * 0.5f;
 					square.setPosition(center);
 					helpBackdrop.setSize(windowSize);
+
+					/* The window's own active view doesn't auto-follow a resize by design (see
+					 * RenderWindow::setView) -- chain.display() saves/restores it around its own blit,
+					 * so it stays whatever it was, but square/orbiter (compareBypass path) and the help
+					 * overlay are drawn straight onto the window, not through the chain, so without this
+					 * they'd stay pinned to the pre-resize 1280x720 view once fullscreen changes the
+					 * framebuffer size, the same way the FPS text did in examples/sandbox. */
+					window.setView(window.getDefaultView());
 				}
 			} else if (const auto* key = event->getIf<gl2d::Event::KeyPressed>()) {
 				if (key->code == gl2d::Keyboard::Key::Escape) {
 					window.close();
+				} else if (key->code == gl2d::Keyboard::Key::F11) {
+					window.toggleFullscreen();
 				} else if (key->code == gl2d::Keyboard::Key::Num1) {
 					toggle(EFFECT_GRAYSCALE);
 				} else if (key->code == gl2d::Keyboard::Key::Num2) {

@@ -28,6 +28,7 @@
  *   1 / 2 / 3 / 4  glow color: cyan / magenta / amber / white
  *   Space (hold) compare: show the content layer without its glow
  *   H            toggle this help overlay
+ *   F11          toggle fullscreen
  *   Escape       quit
  */
 
@@ -38,8 +39,12 @@ int main() {
 	uint32_t width = static_cast<uint32_t>(window.getWidth());
 	uint32_t height = static_cast<uint32_t>(window.getHeight());
 
-	gl2d::RenderTexture contentLayer(width, height);
-	gl2d::RenderTexture glowingLayer(width, height);
+	/* Window-sized, so the full-screen quad below fills the window exactly. Kept in unique_ptrs --
+	 * RenderTexture has neither copy nor move -- so a resize (a fullscreen switch included) can
+	 * replace them with ones matching the new size instead of leaving the old resolution stretched
+	 * or letterboxed. */
+	auto contentLayer = std::make_unique<gl2d::RenderTexture>(width, height);
+	auto glowingLayer = std::make_unique<gl2d::RenderTexture>(width, height);
 
 	gl2d::GlowEffect glow(6.0f, gl2d::Color(80, 220, 255), 1.8f);
 
@@ -83,6 +88,7 @@ int main() {
 			"1/2/3/4  Glow color (cyan/magenta/amber/white)\n"
 			"Space    Hold: compare (no glow)\n"
 			"H        Toggle this help\n"
+			"F11      Toggle fullscreen\n"
 			"Escape   Quit",
 			22.0f);
 	helpText.setPosition(gl2d::Vec2(40.0f, 30.0f));
@@ -105,6 +111,8 @@ int main() {
 					window.close();
 				} else if (key->code == gl2d::Keyboard::Key::H) {
 					helpVisible = !helpVisible;
+				} else if (key->code == gl2d::Keyboard::Key::F11) {
+					window.toggleFullscreen();
 				} else if (key->code == gl2d::Keyboard::Key::Num1) {
 					glow.setGlowColor(gl2d::Color(80, 220, 255));
 				} else if (key->code == gl2d::Keyboard::Key::Num2) {
@@ -113,6 +121,32 @@ int main() {
 					glow.setGlowColor(gl2d::Color(255, 170, 40));
 				} else if (key->code == gl2d::Keyboard::Key::Num4) {
 					glow.setGlowColor(gl2d::Color::WHITE);
+				}
+			} else if (const auto* resized = event->getIf<gl2d::Event::Resized>()) {
+				/* The window's active view doesn't auto-follow a resize by design (see
+				 * RenderWindow::setView), and contentLayer/glowingLayer are fixed-size offscreen
+				 * targets -- both need to be brought back in step with the window, which a
+				 * fullscreen switch resizes exactly like an ordinary one. A minimized window reports
+				 * 0x0 (see RenderWindow::framebufferSizeCallback); skip that rather than fail the
+				 * RenderTexture allocations for nothing. */
+				if (resized->width > 0 && resized->height > 0) {
+					window.setView(window.getDefaultView());
+
+					width = static_cast<uint32_t>(resized->width);
+					height = static_cast<uint32_t>(resized->height);
+					windowSize = gl2d::Vec2(static_cast<float>(width), static_cast<float>(height));
+					center = windowSize * 0.5f;
+
+					contentLayer = std::make_unique<gl2d::RenderTexture>(width, height);
+					glowingLayer = std::make_unique<gl2d::RenderTexture>(width, height);
+
+					signText.setPosition(center + gl2d::Vec2(0.0f, -80.0f));
+					captionText.setPosition(center + gl2d::Vec2(0.0f, 10.0f));
+					orb.setPosition(center + gl2d::Vec2(-380.0f, 120.0f));
+					chip.setPosition(center + gl2d::Vec2(380.0f, 120.0f));
+
+					helpBackdrop.setSize(windowSize);
+					status.setPosition(gl2d::Vec2(40.0f, windowSize.y - 40.0f));
 				}
 			}
 		}
@@ -148,19 +182,19 @@ int main() {
 		 * with an opaque page color: GlowEffect derives the whole halo silhouette from this layer's
 		 * alpha, so an opaque background here would make the "glow" a solid rectangle covering the
 		 * whole window instead of following the text/shapes. */
-		window.clear(contentLayer, gl2d::Color(0, 0, 0, 0));
+		window.clear(*contentLayer, gl2d::Color(0, 0, 0, 0));
 		window.draw(signText);
 		window.draw(captionText);
 		window.draw(orb);
 		window.draw(chip);
-		window.display(contentLayer);
+		window.display(*contentLayer);
 
 		if (!compareBypass) {
-			glow.run(window, contentLayer.getTexture(), glowingLayer);
+			glow.run(window, contentLayer->getTexture(), *glowingLayer);
 		}
 
 		const std::shared_ptr<gl2d::Texture2D>& resultTexture =
-				compareBypass ? contentLayer.getTexture() : glowingLayer.getTexture();
+				compareBypass ? contentLayer->getTexture() : glowingLayer->getTexture();
 
 		window.clear(gl2d::Color(12, 12, 16));
 		window.drawQuad(gl2d::Mat4::identity(), windowSize, gl2d::Color::WHITE, resultTexture, nullptr,

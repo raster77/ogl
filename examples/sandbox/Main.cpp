@@ -95,6 +95,20 @@ int main() {
 			} else if (const auto* key = event->getIf<gl2d::Event::KeyPressed>()) {
 				if (key->code == gl2d::Keyboard::Key::Escape) {
 					window.close();
+				} else if (key->code == gl2d::Keyboard::Key::F11) {
+					window.toggleFullscreen();
+				}
+			} else if (const auto* resized = event->getIf<gl2d::Event::Resized>()) {
+				/* The active view doesn't auto-follow a resize by design (see
+				 * RenderWindow::setView) -- without this, center-anchored shapes and the FPS text
+				 * (positioned from window.getWidth()) drift outside the still-1280x720 view once
+				 * fullscreen changes the framebuffer size, most visibly the FPS text landing past
+				 * the view's right edge and disappearing. */
+				if (resized->width > 0 && resized->height > 0) {
+					window.setView(window.getDefaultView());
+					center = gl2d::Vec2(static_cast<float>(resized->width) / 2.0f,
+							static_cast<float>(resized->height) / 2.0f);
+					redSquare.setPosition(center);
 				}
 			}
 		}

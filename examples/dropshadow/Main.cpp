@@ -29,6 +29,7 @@
  *   1 / 2 / 3    shadow color: black / navy / crimson
  *   Space (hold) compare: show the content layer without its shadow
  *   H            toggle this help overlay
+ *   F11          toggle fullscreen
  *   Escape       quit
  */
 
@@ -39,8 +40,12 @@ int main() {
 	uint32_t width = static_cast<uint32_t>(window.getWidth());
 	uint32_t height = static_cast<uint32_t>(window.getHeight());
 
-	gl2d::RenderTexture contentLayer(width, height);
-	gl2d::RenderTexture shadowedLayer(width, height);
+	/* Window-sized, so the full-screen quad below fills the window exactly. Kept in unique_ptrs --
+	 * RenderTexture has neither copy nor move -- so a resize (a fullscreen switch included) can
+	 * replace them with ones matching the new size instead of leaving the old resolution stretched
+	 * or letterboxed. */
+	auto contentLayer = std::make_unique<gl2d::RenderTexture>(width, height);
+	auto shadowedLayer = std::make_unique<gl2d::RenderTexture>(width, height);
 
 	gl2d::DropShadowEffect dropShadow(gl2d::Vec2(10.0f, 10.0f), 6.0f, gl2d::Color(0, 0, 0, 200));
 
@@ -89,6 +94,7 @@ int main() {
 			"1/2/3    Shadow color (black/navy/crimson)\n"
 			"Space    Hold: compare (no shadow)\n"
 			"H        Toggle this help\n"
+			"F11      Toggle fullscreen\n"
 			"Escape   Quit",
 			22.0f);
 	helpText.setPosition(gl2d::Vec2(40.0f, 30.0f));
@@ -111,12 +117,45 @@ int main() {
 					window.close();
 				} else if (key->code == gl2d::Keyboard::Key::H) {
 					helpVisible = !helpVisible;
+				} else if (key->code == gl2d::Keyboard::Key::F11) {
+					window.toggleFullscreen();
 				} else if (key->code == gl2d::Keyboard::Key::Num1) {
 					dropShadow.setShadowColor(gl2d::Color(0, 0, 0, 200));
 				} else if (key->code == gl2d::Keyboard::Key::Num2) {
 					dropShadow.setShadowColor(gl2d::Color(20, 30, 120, 200));
 				} else if (key->code == gl2d::Keyboard::Key::Num3) {
 					dropShadow.setShadowColor(gl2d::Color(150, 20, 30, 200));
+				}
+			} else if (const auto* resized = event->getIf<gl2d::Event::Resized>()) {
+				/* The window's active view doesn't auto-follow a resize by design (see
+				 * RenderWindow::setView), and contentLayer/shadowedLayer are fixed-size offscreen
+				 * targets -- both need to be brought back in step with the window, which a
+				 * fullscreen switch resizes exactly like an ordinary one. A minimized window reports
+				 * 0x0 (see RenderWindow::framebufferSizeCallback); skip that rather than fail the
+				 * RenderTexture allocations for nothing. */
+				if (resized->width > 0 && resized->height > 0) {
+					window.setView(window.getDefaultView());
+
+					width = static_cast<uint32_t>(resized->width);
+					height = static_cast<uint32_t>(resized->height);
+					windowSize = gl2d::Vec2(static_cast<float>(width), static_cast<float>(height));
+					center = windowSize * 0.5f;
+
+					contentLayer = std::make_unique<gl2d::RenderTexture>(width, height);
+					shadowedLayer = std::make_unique<gl2d::RenderTexture>(width, height);
+
+					cardCenter = center + gl2d::Vec2(-150.0f, 0.0f);
+					cardTopLeft = cardCenter - cardSize * 0.5f;
+					card.setPosition(cardCenter);
+
+					badgeCenter = center + gl2d::Vec2(300.0f, 0.0f);
+					badge.setPosition(badgeCenter);
+
+					cardTitle.setPosition(cardTopLeft + gl2d::Vec2(28.0f, 24.0f));
+					cardBody.setPosition(cardTopLeft + gl2d::Vec2(28.0f, 78.0f));
+
+					helpBackdrop.setSize(windowSize);
+					status.setPosition(gl2d::Vec2(40.0f, windowSize.y - 40.0f));
 				}
 			}
 		}
@@ -159,19 +198,19 @@ int main() {
 		 * never with an opaque page color: DropShadowEffect derives the whole shadow silhouette from
 		 * this layer's alpha, so an opaque background here would make the "shadow" a solid rectangle
 		 * covering the whole window instead of following the shapes. */
-		window.clear(contentLayer, gl2d::Color(0, 0, 0, 0));
+		window.clear(*contentLayer, gl2d::Color(0, 0, 0, 0));
 		window.draw(card);
 		window.draw(badge);
 		window.draw(cardTitle);
 		window.draw(cardBody);
-		window.display(contentLayer);
+		window.display(*contentLayer);
 
 		if (!compareBypass) {
-			dropShadow.run(window, contentLayer.getTexture(), shadowedLayer);
+			dropShadow.run(window, contentLayer->getTexture(), *shadowedLayer);
 		}
 
 		const std::shared_ptr<gl2d::Texture2D>& resultTexture =
-				compareBypass ? contentLayer.getTexture() : shadowedLayer.getTexture();
+				compareBypass ? contentLayer->getTexture() : shadowedLayer->getTexture();
 
 		window.clear(gl2d::Color(232, 232, 238));
 		window.drawQuad(gl2d::Mat4::identity(), windowSize, gl2d::Color::WHITE, resultTexture, nullptr,
