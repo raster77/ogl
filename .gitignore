@@ -18,6 +18,9 @@ Makefile
 .project
 .cproject
 
+# Dear ImGui: layout persisted at runtime by any application built on ImGuiLayer, in its CWD
+imgui.ini
+
 # OS
 Thumbs.db
 .DS_Store

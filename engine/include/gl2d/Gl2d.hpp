@@ -19,6 +19,7 @@
 #include "gl2d/Font.hpp"
 #include "gl2d/GlowEffect.hpp"
 #include "gl2d/ImageData.hpp"
+#include "gl2d/ImGuiLayer.hpp"
 #include "gl2d/Keyboard.hpp"
 #include "gl2d/Math.hpp"
 #include "gl2d/Mouse.hpp"

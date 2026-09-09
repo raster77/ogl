@@ -15,6 +15,7 @@ add_library(engine STATIC
     src/Font.cpp
     src/GlowEffect.cpp
     src/ImageData.cpp
+    src/ImGuiLayer.cpp
     src/Keyboard.cpp
     src/Math.cpp
     src/Mouse.cpp
@@ -43,7 +44,7 @@ add_library(engine STATIC
 
 target_include_directories(engine PUBLIC include)
 
-target_link_libraries(engine PUBLIC glfw glad stb)
+target_link_libraries(engine PUBLIC glfw glad stb imgui)
 
 # The engine documents two compiler warnings as safety nets, so the build has to arm them:
 # -Wswitch guards the default-less switch in shaderDataTypeInfo, and -Wreorder guards the

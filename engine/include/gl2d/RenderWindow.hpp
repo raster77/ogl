@@ -748,6 +748,12 @@ public:
 	static const char* getDefaultVertexSource();
 
 private:
+	/* ImGuiLayer drives ImGui's OpenGL3 backend, which creates and destroys GL objects of its own
+	 * (shader, VAO, font atlas). Contexts are not shared between windows (`glfwCreateWindow` is
+	 * called with no share window), so those calls must reach this window's context like every other
+	 * GL call this class makes -- `makeContextCurrent` is the only member the layer needs. */
+	friend class ImGuiLayer;
+
 	static constexpr uint32_t MAX_TEXTURE_SLOTS = 8;
 
 	/** @brief Upper bound on `WindowProps::maxQuads`, so that the derived index count cannot overflow. */
