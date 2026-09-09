@@ -27,11 +27,21 @@
  * under animation/scaling, and a free outline -- only shows up on the big line below each caption,
  * which is why that's the only place this example draws it.
  *
+ * The gear icon in the top-right corner demonstrates SdfFont::EXTRA_CODEPOINTS, the SDF-path
+ * counterpart of Font::EXTRA_CODEPOINTS (see tests/SdfFontExtraGlyphs.cpp): a handful of UI symbols
+ * baked alongside the main Latin-1 range, shown here with the same free outline the "gl2d" SdfText
+ * above gets. It loads assets/dejavu-sans.condensed.ttf rather than SDF_FONT_PATH above, because
+ * Roboto only has real ink for the math/punctuation subset of that set (see
+ * tests/SdfFontExtraGlyphs.cpp) -- none of the actual icon glyphs. dejavu-sans.condensed.ttf is the
+ * same font examples/canvasui/Main.cpp already loads for identical reasons, there through the bitmap
+ * Font instead.
+ *
  * Controls:
  *   O          toggle the SDF text's outline (free -- same atlas, one extra shader threshold)
  *   Escape     quit
  */
 static const char* SDF_FONT_PATH = "assets/Roboto-Regular.ttf";
+static const char* ICON_FONT_PATH = "assets/dejavu-sans.condensed.ttf";
 
 int main() {
 	gl2d::WindowProps windowProps("gl2d SDF text", 1280, 720);
@@ -39,6 +49,7 @@ int main() {
 
 	auto bitmapFont = std::make_shared<gl2d::Font>("assets/Fluctuation.otf");
 	auto sdfFont = std::make_shared<gl2d::SdfFont>(SDF_FONT_PATH);
+	auto iconFont = std::make_shared<gl2d::SdfFont>(ICON_FONT_PATH);
 
 	gl2d::Text bitmapText(bitmapFont, "gl2d");
 	bitmapText.setColor(gl2d::Color(230, 90, 60));
@@ -47,6 +58,11 @@ int main() {
 	sdfText.setColor(gl2d::Color(80, 200, 230));
 	sdfText.setOutlineColor(gl2d::Color::WHITE);
 
+	gl2d::SdfText iconText(iconFont, std::u32string(1, U'⚙'));
+	iconText.setColor(gl2d::Color(230, 200, 80));
+	iconText.setOutlineColor(gl2d::Color::WHITE);
+	iconText.setCharacterSize(96.0f);
+
 	gl2d::Text caption(bitmapFont, "Font/Text (bitmap, blurs past its 48px bake size) é a ù à", 26.0f);
 	caption.setColor(gl2d::Color(180, 180, 180));
 	caption.setPosition(gl2d::Vec2(40.0f, 40.0f));
@@ -54,6 +70,9 @@ int main() {
 	gl2d::Text sdfCaption(bitmapFont, "SdfFont/SdfText (distance field, stays crisp -- press O for outline)  é a ù à", 11.0f);
 	sdfCaption.setColor(gl2d::Color(180, 180, 180));
 	sdfCaption.setPosition(gl2d::Vec2(40.0f, 380.0f));
+
+	gl2d::Text iconCaption(bitmapFont, "SdfFont::EXTRA_CODEPOINTS (dejavu-sans.condensed.ttf)", 16.0f);
+	iconCaption.setColor(gl2d::Color(180, 180, 180));
 
 	bool outlineEnabled = false;
 
@@ -78,6 +97,7 @@ int main() {
 					 * Doxygen -- a thickness at or past PADDING saturates into a near-solid block
 					 * instead of a ring, since the distance field has no more room left to encode. */
 					sdfText.setOutlineThickness(outlineEnabled ? 2.5f : 0.0f);
+					iconText.setOutlineThickness(outlineEnabled ? 2.5f : 0.0f);
 				}
 			}
 		}
@@ -105,11 +125,23 @@ int main() {
 		sdfText.setPosition(gl2d::Vec2(800.f, y));
 		sdfText.setRotation(140.f * time);
 
+		/* Right-aligned from the window's own width via getLocalBounds(), the same "recompute from
+		 * real metrics" reasoning as the row layout above -- static content, but a right-aligned
+		 * caption still needs its actual measured width to sit flush against the margin. */
+		float iconCaptionX = static_cast<float>(windowProps.width) - iconCaption.getLocalBounds().x - margin;
+		iconCaption.setPosition(gl2d::Vec2(iconCaptionX, margin));
+
+		float iconY = margin + iconCaption.getLocalBounds().y + rowGap;
+		float iconX = static_cast<float>(windowProps.width) - iconText.getLocalBounds().x - margin;
+		iconText.setPosition(gl2d::Vec2(iconX, iconY));
+
 		window.clear(gl2d::Color(20, 20, 28));
 		window.draw(caption);
 		window.draw(bitmapText);
 		window.draw(sdfCaption);
 		window.draw(sdfText);
+		window.draw(iconCaption);
+		window.draw(iconText);
 		window.display();
 	}
 

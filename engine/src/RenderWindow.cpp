@@ -7,6 +7,7 @@
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <thread>
@@ -235,6 +236,16 @@ void RenderWindow::framebufferSizeCallback(GLFWwindow* nativeWindow, int width, 
 		 * that maps nothing, so keep the last usable one. */
 		if (width > 0 && height > 0) {
 			window->defaultView = viewForSize(width, height);
+		}
+
+		/* Mirrors what the constructor does for the initial size (:503): keeps setScissor's Y-flip
+		 * correct if it runs between this resize and the next clear()/display(), which would
+		 * otherwise re-derive activeRenderTargetHeight via bindRenderTarget. Only touched while the
+		 * window itself is the active render target -- a RenderTexture's dimensions don't change from
+		 * under it here. */
+		if (window->activeRenderView == &window->currentView) {
+			window->activeRenderTargetWidth = width;
+			window->activeRenderTargetHeight = height;
 		}
 
 		window->eventQueue.push(Event(Event::Resized{ width, height }));
@@ -499,6 +510,7 @@ RenderWindow::RenderWindow(const WindowProps& props) :
 	/* Matches what bindRenderTarget would set for the window on its first real call: applyScissor
 	 * flips Y against this immediately if setScissor is called before the first clear()/display(),
 	 * rather than against the 0 it would otherwise start at. */
+	activeRenderTargetWidth = getWidth();
 	activeRenderTargetHeight = getHeight();
 }
 
@@ -534,10 +546,18 @@ bool RenderWindow::create(const WindowProps& props) {
 		glfwInitialized = true;
 	}
 
+	/* Resets any hints left set by calling code before this window's own, so creation is hermetic
+	 * regardless of what the caller did with glfwWindowHint before constructing a RenderWindow. */
+	glfwDefaultWindowHints();
+
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
 	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+
+	/* Not requested by default on every platform/driver -- needed for Canvas::clip()'s exact-shape
+	 * stencil mask (see RenderWindow::beginClipMaskBuild) to have a buffer to write into at all. */
+	glfwWindowHint(GLFW_STENCIL_BITS, 8);
 
 	nativeWindow = glfwCreateWindow(props.width, props.height, props.title.c_str(), nullptr, nullptr);
 	if (!nativeWindow) {
@@ -847,6 +867,24 @@ Vec2 RenderWindow::mapCoordsToPixel(const Vec2& point, const View& view) const {
 			viewportPosition.y + (1.0f - clip.y) * 0.5f * viewportSize.y);
 }
 
+Vec2 RenderWindow::mapCoordsToActiveTargetPixel(const Vec2& point) const {
+	/* Same degenerate case as mapCoordsToPixel: no pixels to map to. */
+	if (activeRenderTargetWidth <= 0 || activeRenderTargetHeight <= 0) {
+		return Vec2();
+	}
+
+	Vec4 clip = activeRenderView->getViewProjectionMatrix() * Vec4(Vec3(point, 0.0f), 1.0f);
+
+	Vec2 viewportPosition;
+	Vec2 viewportSize;
+	resolveViewportPixels(*activeRenderView, activeRenderTargetWidth, activeRenderTargetHeight,
+			viewportPosition, viewportSize);
+
+	return Vec2(
+			viewportPosition.x + (clip.x + 1.0f) * 0.5f * viewportSize.x,
+			viewportPosition.y + (1.0f - clip.y) * 0.5f * viewportSize.y);
+}
+
 void RenderWindow::setScissor(const IntRect& rect) {
 	if (isValid()) {
 		makeContextCurrent();
@@ -889,6 +927,158 @@ std::optional<IntRect> RenderWindow::getScissor() const {
 	return scissorRect;
 }
 
+void RenderWindow::readPixels(const IntRect& rect, uint8_t* outRgba) {
+	if (!isValid() || rect.width <= 0 || rect.height <= 0) {
+		return;
+	}
+
+	/* Clamp to the active target's own bounds -- glReadPixels has no defined result for a region
+	 * partly outside the framebuffer, so the part of outRgba corresponding to whatever falls
+	 * outside is simply never written (see this method's own documentation). */
+	int clampedLeft = std::max(rect.left, 0);
+	int clampedTop = std::max(rect.top, 0);
+	int clampedRight = std::min(rect.left + rect.width, activeRenderTargetWidth);
+	int clampedBottom = std::min(rect.top + rect.height, activeRenderTargetHeight);
+	if (clampedRight <= clampedLeft || clampedBottom <= clampedTop) {
+		return;
+	}
+
+	makeContextCurrent();
+	flushQuadBatch();
+
+	int clampedWidth = clampedRight - clampedLeft;
+	int clampedHeight = clampedBottom - clampedTop;
+
+	std::vector<uint8_t> bottomUpPixels(static_cast<std::size_t>(clampedWidth) * clampedHeight * 4);
+
+	int previousPackAlignment = 4;
+	glGetIntegerv(GL_PACK_ALIGNMENT, &previousPackAlignment);
+	glPixelStorei(GL_PACK_ALIGNMENT, 1);
+
+	/* glReadPixels takes a bottom-left-origin position, the same flip applyScissor already applies
+	 * to glScissor's -- clampedTop/clampedBottom are top-left-origin, Y-down. */
+	int glY = activeRenderTargetHeight - (clampedTop + clampedHeight);
+	glReadPixels(clampedLeft, glY, clampedWidth, clampedHeight, GL_RGBA, GL_UNSIGNED_BYTE,
+			bottomUpPixels.data());
+
+	glPixelStorei(GL_PACK_ALIGNMENT, previousPackAlignment);
+
+	/* glReadPixels's own row 0 is the *bottom* of the rectangle it read; flip while copying each row
+	 * into outRgba, whose row 0 is the *top* of the full (unclamped) rectangle requested -- the same
+	 * top-left-origin, Y-down convention every other pixel rectangle in this engine's public API
+	 * uses. Also places each row at its clamped offset within outRgba's full extent, in case the
+	 * request's left/top edge fell outside the target and got clamped inward. */
+	std::size_t destRowBytes = static_cast<std::size_t>(rect.width) * 4;
+	std::size_t sourceRowBytes = static_cast<std::size_t>(clampedWidth) * 4;
+	int destColumnOffset = clampedLeft - rect.left;
+	for (int sourceRow = 0; sourceRow < clampedHeight; ++sourceRow) {
+		int topDownRow = clampedHeight - 1 - sourceRow;
+		int destRow = (clampedTop - rect.top) + topDownRow;
+		const uint8_t* sourceRowPtr = bottomUpPixels.data()
+				+ static_cast<std::size_t>(sourceRow) * sourceRowBytes;
+		uint8_t* destRowPtr = outRgba + static_cast<std::size_t>(destRow) * destRowBytes
+				+ static_cast<std::size_t>(destColumnOffset) * 4;
+		std::memcpy(destRowPtr, sourceRowPtr, sourceRowBytes);
+	}
+}
+
+void RenderWindow::writePixels(const IntRect& rect, const uint8_t* rgba) {
+	if (!isValid() || rect.width <= 0 || rect.height <= 0) {
+		return;
+	}
+
+	int clampedLeft = std::max(rect.left, 0);
+	int clampedTop = std::max(rect.top, 0);
+	int clampedRight = std::min(rect.left + rect.width, activeRenderTargetWidth);
+	int clampedBottom = std::min(rect.top + rect.height, activeRenderTargetHeight);
+	if (clampedRight <= clampedLeft || clampedBottom <= clampedTop) {
+		return;
+	}
+
+	makeContextCurrent();
+	flushQuadBatch();
+
+	int clampedWidth = clampedRight - clampedLeft;
+	int clampedHeight = clampedBottom - clampedTop;
+
+	/* The target this blits into: whichever framebuffer bindRenderTarget last bound, read back
+	 * rather than tracked separately since nothing else in this class needs to know it outside this
+	 * call. */
+	int destinationFramebuffer = 0;
+	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &destinationFramebuffer);
+
+	/* A throwaway texture holding rgba's clamped sub-rectangle, read directly out of the caller's
+	 * buffer via GL_UNPACK_ROW_LENGTH/SKIP_PIXELS/SKIP_ROWS rather than a manual sub-copy loop. */
+	uint32_t sourceTexture = 0;
+	glGenTextures(1, &sourceTexture);
+	glBindTexture(GL_TEXTURE_2D, sourceTexture);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+
+	int previousUnpackAlignment = 4;
+	glGetIntegerv(GL_UNPACK_ALIGNMENT, &previousUnpackAlignment);
+	int previousRowLength = 0;
+	glGetIntegerv(GL_UNPACK_ROW_LENGTH, &previousRowLength);
+	int previousSkipPixels = 0;
+	glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &previousSkipPixels);
+	int previousSkipRows = 0;
+	glGetIntegerv(GL_UNPACK_SKIP_ROWS, &previousSkipRows);
+
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, rect.width);
+	glPixelStorei(GL_UNPACK_SKIP_PIXELS, clampedLeft - rect.left);
+	glPixelStorei(GL_UNPACK_SKIP_ROWS, clampedTop - rect.top);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, clampedWidth, clampedHeight, 0, GL_RGBA,
+			GL_UNSIGNED_BYTE, rgba);
+
+	glPixelStorei(GL_UNPACK_ALIGNMENT, previousUnpackAlignment);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, previousRowLength);
+	glPixelStorei(GL_UNPACK_SKIP_PIXELS, previousSkipPixels);
+	glPixelStorei(GL_UNPACK_SKIP_ROWS, previousSkipRows);
+	glBindTexture(GL_TEXTURE_2D, 0);
+
+	uint32_t sourceFramebuffer = 0;
+	glGenFramebuffers(1, &sourceFramebuffer);
+	glBindFramebuffer(GL_FRAMEBUFFER, sourceFramebuffer);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sourceTexture, 0);
+
+	/* The real API's putImageData ignores the current clip entirely; glBlitFramebuffer instead
+	 * respects the destination scissor rectangle (and would respect the stencil test if its mask
+	 * included it), so both are switched off for the copy and restored right after. */
+	bool scissorWasEnabled = glIsEnabled(GL_SCISSOR_TEST) == GL_TRUE;
+	bool stencilWasEnabled = glIsEnabled(GL_STENCIL_TEST) == GL_TRUE;
+	glDisable(GL_SCISSOR_TEST);
+	glDisable(GL_STENCIL_TEST);
+
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, sourceFramebuffer);
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<uint32_t>(destinationFramebuffer));
+
+	/* sourceTexture's row 0 (rgba's own top row) was uploaded as texel row 0, which a blit reads at
+	 * GL y = 0 -- the low end of the source range below. The destination range is given the other
+	 * way around (high end first) so that low source Y, the source image's top row, lands at the
+	 * *top* of the destination rectangle in this engine's top-left-origin convention -- the same
+	 * flip applyScissor/readPixels apply, just expressed as a reversed blit range instead of a
+	 * reversed loop, since a blit has no separate "flip" flag to ask for one directly. */
+	glBlitFramebuffer(0, 0, clampedWidth, clampedHeight, clampedLeft,
+			activeRenderTargetHeight - clampedTop, clampedLeft + clampedWidth,
+			activeRenderTargetHeight - (clampedTop + clampedHeight), GL_COLOR_BUFFER_BIT,
+			GL_NEAREST);
+
+	if (scissorWasEnabled) {
+		glEnable(GL_SCISSOR_TEST);
+	}
+	if (stencilWasEnabled) {
+		glEnable(GL_STENCIL_TEST);
+	}
+
+	/* Rebinding via GL_FRAMEBUFFER resets both the read and draw binding points together, matching
+	 * every other method in this class, which never leaves them pointing at two different targets. */
+	glBindFramebuffer(GL_FRAMEBUFFER, static_cast<uint32_t>(destinationFramebuffer));
+
+	glDeleteFramebuffers(1, &sourceFramebuffer);
+	glDeleteTextures(1, &sourceTexture);
+}
+
 void RenderWindow::applyScissor() {
 	if (!scissorRect) {
 		glDisable(GL_SCISSOR_TEST);
@@ -911,7 +1101,22 @@ void RenderWindow::clear(const Color& color) {
 
 	Vec4 clearColor = color.toVec4();
 	glClearColor(clearColor.x, clearColor.y, clearColor.z, clearColor.w);
-	glClear(GL_COLOR_BUFFER_BIT);
+	glClearStencil(0);
+	/* glClear is subject to the stencil write mask. endClipMaskBuild() leaves it at 0x00 once a clip
+	 * mask has been built, so without restoring it here first, GL_STENCIL_BUFFER_BIT below would be a
+	 * silent no-op from the first Canvas::clip() of the application onward. */
+	glStencilMask(0xFF);
+	glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+
+	/* Disables the exact-shape clip *test*, independent of the buffer clear just above: leaving a
+	 * stale GL_STENCIL_TEST (from an active Canvas::clip() at the end of the previous frame, or one
+	 * left active by an app that never called Canvas::restore() back to it) enabled against a
+	 * freshly-zeroed buffer would silently reject every fragment of every draw this frame, until
+	 * something calls Canvas::clip()/restore() again to rebuild it -- worse than simply not clipping
+	 * at all. Canvas::rebuildClipMask() re-enables it (via endClipMaskBuild) the moment a fresh
+	 * Canvas::clip()/restore() call needs to, which every example in this engine already does once
+	 * per frame per clipped shape. */
+	glDisable(GL_STENCIL_TEST);
 
 	startQuadBatch();
 }
@@ -927,9 +1132,72 @@ void RenderWindow::clear(RenderTexture& target, const Color& color) {
 
 	Vec4 clearColor = color.toVec4();
 	glClearColor(clearColor.x, clearColor.y, clearColor.z, clearColor.w);
-	glClear(GL_COLOR_BUFFER_BIT);
+	glClearStencil(0);
+	/* See clear(const Color&)'s note on why the write mask must be restored before this clear. */
+	glStencilMask(0xFF);
+	glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+
+	/* See clear(const Color&)'s note on why this must run even though the buffer was just wiped. */
+	glDisable(GL_STENCIL_TEST);
 
 	startQuadBatch();
+}
+
+void RenderWindow::beginClipMaskBuild() {
+	if (!isValid()) {
+		return;
+	}
+
+	makeContextCurrent();
+	flushQuadBatch();
+
+	glEnable(GL_STENCIL_TEST);
+	glStencilMask(0xFF);
+	glClearStencil(0);
+	glClear(GL_STENCIL_BUFFER_BIT);
+	glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+}
+
+void RenderWindow::addClipMaskLayer(const Mat4& transform, const Vertex* vertices, std::size_t count,
+		int previousDepth) {
+	if (!isValid()) {
+		return;
+	}
+
+	makeContextCurrent();
+
+	/* GL_EQUAL against exactly the depth every earlier layer left the still-inside-every-clip region
+	 * at, combined with GL_INCR on pass, raises that region to previousDepth + 1 wherever this
+	 * layer's own geometry also covers it -- intersection, done by the stencil test itself rather
+	 * than any CPU-side polygon math. Safe from the sibling-clip corruption a persistent counter
+	 * would risk (two unrelated save()/clip()/restore() blocks both starting from depth 0) because
+	 * beginClipMaskBuild() just cleared the whole buffer to 0 for this rebuild: nothing but the
+	 * layers this same rebuild has written so far can hold any nonzero value yet. */
+	glStencilFunc(GL_EQUAL, previousDepth, 0xFF);
+	glStencilOp(GL_KEEP, GL_KEEP, GL_INCR);
+	drawPrimitives(transform, vertices, count, PrimitiveType::Triangles, nullptr, BlendMode::NONE);
+}
+
+void RenderWindow::endClipMaskBuild(int depth) {
+	if (!isValid()) {
+		return;
+	}
+
+	makeContextCurrent();
+	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+	glStencilMask(0x00);
+
+	if (depth <= 0) {
+		glDisable(GL_STENCIL_TEST);
+		return;
+	}
+
+	/* glStencilFunc's comparison reads as "ref `func` stencil", the opposite order the "depth
+	 * `>=` stencil" name GL_GEQUAL suggests -- GL_LEQUAL (ref <= stencil) is the one that actually
+	 * means "this pixel's stencil value is at least this layer's depth", i.e. still inside every
+	 * clip layer down to this one. */
+	glStencilFunc(GL_LEQUAL, depth, 0xFF);
+	glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
 }
 
 void RenderWindow::draw(const Drawable& drawable, const RenderStates& states) {
@@ -1087,7 +1355,9 @@ void RenderWindow::bindRenderTarget(uint32_t framebufferId, int width, int heigh
 	updateCullBounds(*view);
 
 	/* scissorRect's Y-flip depends on the active target's height, so it must be redone here whenever
-	 * the target changes -- e.g. window vs. a RenderTexture of a different size. */
+	 * the target changes -- e.g. window vs. a RenderTexture of a different size. Width has no such
+	 * flip to redo, but readPixels/writePixels clamp against both, so it's kept in step the same way. */
+	activeRenderTargetWidth = width;
 	activeRenderTargetHeight = height;
 	applyScissor();
 }
@@ -1500,6 +1770,32 @@ void RenderWindow::drawCircle(const Mat4& transform, float radius, uint32_t poin
 	glDrawArrays(GL_TRIANGLE_FAN, 0, static_cast<int>(circleVertices.size()));
 }
 
+namespace {
+
+/** @brief How many consecutive oversized calls a scratch buffer must see before it is reclaimed --
+ * long enough that a buffer sized for a one-off spike (a burst of extra `PrimitiveArray` frames)
+ * isn't immediately shrunk and regrown on the very next call that needs it again. */
+constexpr uint32_t SCRATCH_SHRINK_THRESHOLD_FRAMES = 120;
+
+/** @brief How much bigger than the current need a scratch buffer's capacity must be to count as
+ * oversized. */
+constexpr std::size_t SCRATCH_SHRINK_FACTOR = 4;
+
+} /* namespace */
+
+void RenderWindow::shrinkScratchIfOversized(std::vector<Vertex2D>& scratch,
+		uint32_t& consecutiveOversizedFrames, std::size_t neededCount) {
+	if (scratch.capacity() > SCRATCH_SHRINK_FACTOR * neededCount) {
+		++consecutiveOversizedFrames;
+		if (consecutiveOversizedFrames >= SCRATCH_SHRINK_THRESHOLD_FRAMES) {
+			scratch.shrink_to_fit();
+			consecutiveOversizedFrames = 0;
+		}
+	} else {
+		consecutiveOversizedFrames = 0;
+	}
+}
+
 void RenderWindow::ensurePrimitiveCapacity(uint32_t vertexCount) {
 	if (vertexCount <= primitiveVertexCapacity) {
 		return;
@@ -1518,8 +1814,27 @@ void RenderWindow::ensurePrimitiveCapacity(uint32_t vertexCount) {
 	primitiveVertexCapacity = newCapacity;
 }
 
+void RenderWindow::ensureCacheCapacity(PrimitiveCache& cache, uint32_t vertexCount) {
+	if (vertexCount <= cache.vertexCapacity) {
+		return;
+	}
+
+	/* Same geometric-growth reasoning as ensurePrimitiveCapacity: a cache still rebuilds every frame
+	 * for the shrinking/growing-trail case its dirty flag can't avoid a re-upload for anyway, so
+	 * amortizing the VAO/VBO churn matters there just as much as it does for the shared scratch
+	 * buffer. */
+	uint32_t newCapacity = std::max(vertexCount, cache.vertexCapacity * 2);
+
+	cache.vertexArray = std::make_shared<VertexArray>();
+	cache.vertexBuffer = std::make_shared<VertexBuffer>(static_cast<uint32_t>(newCapacity * sizeof(Vertex2D)));
+	cache.vertexBuffer->setLayout(vertex2DLayout());
+	cache.vertexArray->addVertexBuffer(cache.vertexBuffer);
+	cache.vertexCapacity = newCapacity;
+}
+
 void RenderWindow::drawPrimitives(const Mat4& transform, const Vertex* vertices, std::size_t count,
-		PrimitiveType type, const std::shared_ptr<Shader>& customShader, const BlendMode& blendMode) {
+		PrimitiveType type, const std::shared_ptr<Shader>& customShader, const BlendMode& blendMode,
+		const std::shared_ptr<Texture2D>& texture) {
 	if (!isValid() || count == 0) {
 		return;
 	}
@@ -1527,12 +1842,14 @@ void RenderWindow::drawPrimitives(const Mat4& transform, const Vertex* vertices,
 	makeContextCurrent();
 
 	bool hasCustomShader = customShader && customShader->isValid();
+	bool hasTexture = !hasCustomShader && texture && texture->isValid();
 
 	/* Unlike a quad or a circle, a raw primitive's bounds don't follow from its arguments -- they
 	 * only fall out of a pass over the vertices. Rather than pay for a separate pass, the
 	 * world-space box is accumulated inside the transform loop this call has to run anyway, which
 	 * puts the cull test *after* it. */
 	primitiveVerticesBase.resize(count);
+	shrinkScratchIfOversized(primitiveVerticesBase, primitiveVerticesOversizedFrames, count);
 	float minX = std::numeric_limits<float>::max();
 	float maxX = std::numeric_limits<float>::lowest();
 	float minY = std::numeric_limits<float>::max();
@@ -1541,7 +1858,7 @@ void RenderWindow::drawPrimitives(const Mat4& transform, const Vertex* vertices,
 		Vertex2D& vertex = primitiveVerticesBase[i];
 		vertex.position = transformPoint2D(transform, vertices[i].position.x, vertices[i].position.y);
 		writeVertexColor(vertex.color, vertices[i].color);
-		vertex.texCoord = Vec2(0.0f, 0.0f);
+		vertex.texCoord = hasTexture ? vertices[i].texCoord : Vec2(0.0f, 0.0f);
 		vertex.texIndex = 0.0f;
 
 		minX = std::min(minX, vertex.position.x);
@@ -1574,7 +1891,113 @@ void RenderWindow::drawPrimitives(const Mat4& transform, const Vertex* vertices,
 		bindCustomShader(customShader, nullptr);
 	} else {
 		bindDefaultShader();
-		whiteTexture->bind(0);
+		if (hasTexture) {
+			texture->bind(0);
+		} else {
+			whiteTexture->bind(0);
+		}
+	}
+	applyBlendMode(blendMode);
+
+	glDrawArrays(toGlPrimitiveType(type), 0, static_cast<int>(count));
+}
+
+/**
+ * @brief Compares two matrices element-wise, for `drawPrimitives(PrimitiveCache&, ...)` to tell
+ * whether a cache's last-uploaded transform still matches the one it is being drawn with.
+ */
+static bool transformsEqual(const Mat4& a, const Mat4& b) {
+	const float* dataA = a.getData();
+	const float* dataB = b.getData();
+	for (int i = 0; i < 16; ++i) {
+		if (dataA[i] != dataB[i]) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+void RenderWindow::drawPrimitives(PrimitiveCache& cache, bool verticesChanged, const Mat4& transform,
+		const Vertex* vertices, std::size_t count, PrimitiveType type,
+		const std::shared_ptr<Shader>& customShader, const BlendMode& blendMode,
+		const std::shared_ptr<Texture2D>& texture) {
+	if (!isValid() || count == 0) {
+		return;
+	}
+
+	makeContextCurrent();
+
+	bool hasCustomShader = customShader && customShader->isValid();
+	bool hasTexture = !hasCustomShader && texture && texture->isValid();
+
+	/* Rebuilds exactly when something the cached data depends on changed: the caller-reported dirty
+	 * flag, the vertex count, whether a texture is now sampled (which changes what texCoord holds),
+	 * or the transform. Comparing the transform by value (transformsEqual) is 16 float comparisons --
+	 * negligible next to the per-vertex transform loop it lets this skip. */
+	bool needsRebuild = !cache.hasData || verticesChanged || count != cache.lastVertexCount
+			|| hasTexture != cache.lastHasTexture || !transformsEqual(transform, cache.lastTransform);
+
+	if (needsRebuild) {
+		/* Shared scratch rather than a buffer owned by the cache: this copy only needs to survive
+		 * the span between building it below and uploading it a few lines down, so every
+		 * PrimitiveCache paying for a permanent CPU-side duplicate of its own GPU data would be pure
+		 * waste. A typed vector also removes the reinterpret_cast the old byte-buffer version needed
+		 * to view its storage as Vertex2D. */
+		cacheVerticesScratch.resize(count);
+		shrinkScratchIfOversized(cacheVerticesScratch, cacheVerticesOversizedFrames, count);
+
+		float minX = std::numeric_limits<float>::max();
+		float maxX = std::numeric_limits<float>::lowest();
+		float minY = std::numeric_limits<float>::max();
+		float maxY = std::numeric_limits<float>::lowest();
+		for (std::size_t i = 0; i < count; ++i) {
+			Vertex2D& vertex = cacheVerticesScratch[i];
+			vertex.position = transformPoint2D(transform, vertices[i].position.x, vertices[i].position.y);
+			writeVertexColor(vertex.color, vertices[i].color);
+			vertex.texCoord = hasTexture ? vertices[i].texCoord : Vec2(0.0f, 0.0f);
+			vertex.texIndex = 0.0f;
+
+			minX = std::min(minX, vertex.position.x);
+			maxX = std::max(maxX, vertex.position.x);
+			minY = std::min(minY, vertex.position.y);
+			maxY = std::max(maxY, vertex.position.y);
+		}
+
+		ensureCacheCapacity(cache, static_cast<uint32_t>(count));
+		cache.vertexBuffer->setData(cacheVerticesScratch.data(),
+				static_cast<uint32_t>(count * sizeof(Vertex2D)));
+
+		cache.lastTransform = transform;
+		cache.lastVertexCount = count;
+		cache.lastHasTexture = hasTexture;
+		cache.hasData = true;
+		cache.minX = minX;
+		cache.maxX = maxX;
+		cache.minY = minY;
+		cache.maxY = maxY;
+	}
+
+	/* Skipped for a custom shader for the same reason drawQuad/drawCircle skip theirs: a user vertex
+	 * stage may move the geometry anywhere these transformed positions don't describe. */
+	if (!hasCustomShader && !isWorldBoxVisible(cache.minX, cache.maxX, cache.minY, cache.maxY)) {
+		return;
+	}
+
+	/* Flushed only once this call is certain to draw, the same reasoning as the uncached overload. */
+	flushQuadBatch();
+
+	cache.vertexArray->bind();
+
+	if (hasCustomShader) {
+		bindCustomShader(customShader, nullptr);
+	} else {
+		bindDefaultShader();
+		if (hasTexture) {
+			texture->bind(0);
+		} else {
+			whiteTexture->bind(0);
+		}
 	}
 	applyBlendMode(blendMode);
 

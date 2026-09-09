@@ -3,6 +3,7 @@
 #include <glad/gl.h>
 #include <stb_image.h>
 
+#include <cstddef>
 #include <iostream>
 
 namespace gl2d {
@@ -42,7 +43,7 @@ static void applyDefaultSampling() {
 
 Texture2D::Texture2D(uint32_t width, uint32_t height, Format format) :
 		rendererId(0), width(width), height(height), internalFormat(GL_RGBA8), dataFormat(GL_RGBA),
-		format(format), smooth(true), repeated(false) {
+		format(format), smooth(true), repeatedX(false), repeatedY(false) {
 	/* No default label on purpose, so -Wswitch (armed as -Werror=switch) flags a format added
 	 * without an entry here, the same way shaderDataTypeInfo and the toGl* tables are. */
 	switch (format) {
@@ -54,6 +55,16 @@ Texture2D::Texture2D(uint32_t width, uint32_t height, Format format) :
 			internalFormat = GL_R8;
 			dataFormat = GL_RED;
 			break;
+	}
+
+	/* glTexImage2D with a zero dimension is legal GL and leaves rendererId nonzero, so isValid()
+	 * would read true for a texture that samples nothing -- Sprite::draw and NinePatchSprite divide
+	 * by getWidth()/getHeight() to build texture coordinates, so drawing one produces inf/NaN
+	 * instead of a caught error at construction time. */
+	if (width == 0 || height == 0) {
+		std::cerr << "[gl2d] texture dimensions must be non-zero, got " << width << "x" << height
+				<< std::endl;
+		return;
 	}
 
 	glGenTextures(1, &rendererId);
@@ -79,7 +90,7 @@ Texture2D::Texture2D(uint32_t width, uint32_t height, Format format) :
 
 Texture2D::Texture2D(const std::string& path) :
 		rendererId(0), width(0), height(0), internalFormat(0), dataFormat(0), format(Format::RGBA),
-		path(path), smooth(true), repeated(false) {
+		path(path), smooth(true), repeatedX(false), repeatedY(false) {
 	int loadedWidth = 0;
 	int loadedHeight = 0;
 	int loadedChannels = 0;
@@ -173,9 +184,11 @@ void Texture2D::setData(const void* data, uint32_t size) {
 	}
 
 	/* glTexSubImage2D always reads a full width x height image, whatever `size` says: a smaller
-	 * buffer would be read past its end, so reject the call rather than corrupt memory. */
-	uint32_t expectedSize = width * height * bytesPerTexel(dataFormat);
-	if (size != expectedSize) {
+	 * buffer would be read past its end, so reject the call rather than corrupt memory. Computed in
+	 * std::size_t, not uint32_t: a texture past ~32k x 32k RGBA overflows a 32-bit product, which
+	 * would otherwise wrap around and validate a `size` far too small for the real upload. */
+	std::size_t expectedSize = static_cast<std::size_t>(width) * height * bytesPerTexel(dataFormat);
+	if (static_cast<std::size_t>(size) != expectedSize) {
 		std::cerr << "[gl2d] setData expects " << expectedSize << " bytes for this " << width << "x"
 				<< height << " texture, got " << size << std::endl;
 		return;
@@ -262,19 +275,31 @@ bool Texture2D::isMipmapped() const {
 }
 
 void Texture2D::setRepeat(bool repeat) {
-	repeated = repeat;
+	setRepeat(repeat, repeat);
+}
+
+void Texture2D::setRepeat(bool repeatX, bool repeatY) {
+	repeatedX = repeatX;
+	repeatedY = repeatY;
 	if (rendererId == 0) {
 		return;
 	}
 
 	glBindTexture(GL_TEXTURE_2D, rendererId);
-	int wrap = repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE;
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, repeatX ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, repeatY ? GL_REPEAT : GL_CLAMP_TO_EDGE);
 }
 
 bool Texture2D::isRepeated() const {
-	return repeated;
+	return repeatedX && repeatedY;
+}
+
+bool Texture2D::isRepeatedX() const {
+	return repeatedX;
+}
+
+bool Texture2D::isRepeatedY() const {
+	return repeatedY;
 }
 
 bool Texture2D::operator==(const Texture2D& other) const {

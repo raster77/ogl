@@ -19,8 +19,8 @@ namespace gl2d {
  * pivot, e.g. its center.
  *
  * Only codepoints in the font's baked range render (`Font::FIRST_CODEPOINT`/`CODEPOINT_COUNT`,
- * printable ASCII plus Latin-1 Supplement); `'\n'` starts a new line, and any other unsupported
- * codepoint is silently skipped.
+ * printable ASCII plus Latin-1 Supplement, plus `Font::EXTRA_CODEPOINTS`' handful of UI symbols);
+ * `'\n'` starts a new line, and any other unsupported codepoint is silently skipped.
  */
 class Text : public Drawable, public Transformable {
 public:

@@ -5,15 +5,21 @@ add_library(engine STATIC
     src/Buffer.cpp
     src/Canvas.cpp
     src/CanvasGradient.cpp
+    src/CanvasPattern.cpp
     src/CircleShape.cpp
     src/Clock.cpp
     src/ConvexShape.cpp
     src/Color.cpp
+    src/DropShadowEffect.cpp
     src/Easing.cpp
     src/Font.cpp
+    src/GlowEffect.cpp
+    src/ImageData.cpp
     src/Keyboard.cpp
     src/Math.cpp
     src/Mouse.cpp
+    src/NinePatchSprite.cpp
+    src/Path2D.cpp
     src/PostProcessChain.cpp
     src/PostProcessEffect.cpp
     src/PrimitiveArray.cpp

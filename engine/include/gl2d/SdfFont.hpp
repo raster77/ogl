@@ -39,7 +39,9 @@ namespace gl2d {
  * scaling this baked geometry, the same convention `Font`/`Text` use, except the *result* stays
  * crisp here because the shader thresholds a distance field instead of sampling pre-rasterized
  * coverage. That range is printable ASCII plus Latin-1 Supplement (see `Font`'s class Doxygen for
- * exactly what it covers and why); a codepoint outside it is silently skipped by `SdfText`.
+ * exactly what it covers and why), plus `EXTRA_CODEPOINTS`' handful of UI symbols, baked the same
+ * way `Font` bakes its own copy of that set; a codepoint outside both is silently skipped by
+ * `SdfText`.
  *
  * The atlas belongs to the OpenGL context that was current when it was baked, and so does the
  * shader `SdfText` draws with (owned here, one program per `SdfFont`, rather than shared as a
@@ -101,6 +103,39 @@ public:
 	static constexpr float PIXEL_DIST_SCALE = static_cast<float>(ONEDGE_VALUE) / static_cast<float>(PADDING);
 
 	/**
+	 * @brief Extra symbols baked individually alongside the `FIRST_CODEPOINT`/`CODEPOINT_COUNT`
+	 * Latin-1 range -- the same set `Font::EXTRA_CODEPOINTS` bakes, packed here as SDF glyphs instead
+	 * of coverage bitmaps, into the same shelf packer that already lays out the main range (see
+	 * `SdfFont.cpp`) rather than a `stbtt_BakeFontBitmap`-sized leftover row, since this class has no
+	 * such bake call to leave rows unused in the first place.
+	 *
+	 * Whether one of these actually shows ink depends entirely on the loaded font, exactly as for
+	 * `Font::EXTRA_CODEPOINTS` -- see its Doxygen for which of them `assets/Roboto-Regular.ttf` and
+	 * `assets/dejavu-sans.condensed.ttf` actually cover. A codepoint the loaded font has no glyph for
+	 * -- checked via `stbtt_FindGlyphIndex` before baking, not inferred from an empty bitmap -- still
+	 * gets a valid `getGlyph` entry, zero-sized like any other inkless codepoint, rather than `nullptr`
+	 * or a failed `SdfFont`: `stbtt_GetCodepointSDF` silently substitutes glyph 0 (`.notdef`) for a
+	 * codepoint the font lacks, same as `stbtt_GetCodepointBitmap` does for `Font`, and plenty of fonts
+	 * draw a visible placeholder box for it rather than leaving it empty.
+	 */
+	static constexpr char32_t EXTRA_CODEPOINTS[] = {
+		U'▲', U'▼', U'◀', U'▶',
+		U'←', U'→', U'↑', U'↓',
+		U'↻', U'↺',
+		U'✓', U'✗',
+		U'⚠', U'ⓘ',
+		U'⚙',
+		U'⌕',
+		U'★', U'☆',
+		U'☑', U'☐',
+		U'•',
+		U'−', U'≤', U'≥', U'≠',
+	};
+
+	/** @brief Number of symbols in `EXTRA_CODEPOINTS`. */
+	static constexpr uint32_t EXTRA_CODEPOINT_COUNT = sizeof(EXTRA_CODEPOINTS) / sizeof(EXTRA_CODEPOINTS[0]);
+
+	/**
 	 * @brief Metrics and atlas placement of one baked glyph, all in pixels at `BAKED_PIXEL_HEIGHT`.
 	 */
 	struct Glyph {
@@ -144,7 +179,7 @@ public:
 	 *
 	 * @param codepoint Unicode codepoint to look up.
 	 * @return The glyph's metrics and atlas placement, or `nullptr` if the codepoint falls outside
-	 * the baked codepoint range.
+	 * the baked `FIRST_CODEPOINT`/`CODEPOINT_COUNT` range and isn't one of `EXTRA_CODEPOINTS` either.
 	 */
 	const Glyph* getGlyph(char32_t codepoint) const;
 
@@ -180,6 +215,7 @@ private:
 	std::shared_ptr<Texture2D> texture;
 	std::shared_ptr<Shader> shader;
 	std::vector<Glyph> glyphs;
+	std::vector<Glyph> extraGlyphs;
 	float lineHeight;
 	float ascent;
 };

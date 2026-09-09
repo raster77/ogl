@@ -117,6 +117,10 @@ public:
 	/** @brief Multiplicative blending: `src * dst`, for shadows and tinting. */
 	static const BlendMode MULTIPLY;
 
+	/** @brief Screen blending: `src + dst - src * dst`, for highlights and glow-like brightening
+	 * that never blows out past white (the inverse-multiply of `MULTIPLY`, always lightening). */
+	static const BlendMode SCREEN;
+
 	/** @brief No blending: the source replaces the destination outright. */
 	static const BlendMode NONE;
 };
@@ -129,6 +133,8 @@ inline constexpr BlendMode BlendMode::ADD =
 		BlendMode(BlendMode::Factor::SrcAlpha, BlendMode::Factor::One);
 inline constexpr BlendMode BlendMode::MULTIPLY =
 		BlendMode(BlendMode::Factor::DstColor, BlendMode::Factor::Zero);
+inline constexpr BlendMode BlendMode::SCREEN =
+		BlendMode(BlendMode::Factor::One, BlendMode::Factor::OneMinusSrcColor);
 inline constexpr BlendMode BlendMode::NONE =
 		BlendMode(BlendMode::Factor::One, BlendMode::Factor::Zero);
 

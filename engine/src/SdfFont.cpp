@@ -228,6 +228,90 @@ SdfFont::SdfFont(const std::string& path) : lineHeight(0.0f), ascent(0.0f) {
 		return;
 	}
 
+	/* EXTRA_CODEPOINTS continue into the same shelf packer, picking up exactly where the main range's
+	 * penX/penY/rowHeight left off -- there's no stbtt_BakeFontBitmap call here to leave a leftover
+	 * row behind the way Font.cpp's does, since every glyph in this class, main range or extra, is
+	 * already packed one at a time. Unlike the main range, a missing extra symbol is expected (see
+	 * EXTRA_CODEPOINTS' Doxygen) and non-fatal: it's skipped rather than failing the whole font, the
+	 * same tolerance Font.cpp gives its own copy of this set. */
+	extraGlyphs.resize(EXTRA_CODEPOINT_COUNT);
+	for (uint32_t i = 0; i < EXTRA_CODEPOINT_COUNT; ++i) {
+		int codepoint = static_cast<int>(EXTRA_CODEPOINTS[i]);
+
+		/* stbtt_GetCodepointSDF silently falls back to glyph 0 (".notdef") for a codepoint the font
+		 * doesn't contain, same as stbtt_GetCodepointBitmap -- guarded here for the same reason
+		 * Font.cpp guards its own copy of this set: an EXTRA_CODEPOINTS symbol frequently doesn't
+		 * exist in a given font, and unlike a font whose .notdef happens to be empty, plenty of fonts
+		 * draw a visible placeholder box for it. */
+		if (stbtt_FindGlyphIndex(&fontInfo, codepoint) == 0) {
+			continue;
+		}
+
+		int width = 0;
+		int height = 0;
+		int xoff = 0;
+		int yoff = 0;
+		unsigned char* sdfBitmap = stbtt_GetCodepointSDF(&fontInfo, scale, codepoint, PADDING, ONEDGE_VALUE,
+				PIXEL_DIST_SCALE, &width, &height, &xoff, &yoff);
+
+		int advanceWidth = 0;
+		int leftSideBearing = 0;
+		stbtt_GetCodepointHMetrics(&fontInfo, codepoint, &advanceWidth, &leftSideBearing);
+		extraGlyphs[i].advance = static_cast<float>(advanceWidth) * scale;
+
+		if (!sdfBitmap || width <= 0 || height <= 0) {
+			/* No outline for this symbol in this font -- advance still applies, the rest of the glyph
+			 * stays zero-sized so getGlyph/draw skip its (empty) quad safely, same as an inkless
+			 * codepoint in the main range. */
+			if (sdfBitmap) {
+				stbtt_FreeSDF(sdfBitmap, nullptr);
+			}
+			continue;
+		}
+
+		if (static_cast<uint32_t>(width) > ATLAS_SIZE || static_cast<uint32_t>(height) > ATLAS_SIZE) {
+			std::cerr << "[gl2d] skipped extra symbol U+" << std::hex << static_cast<uint32_t>(EXTRA_CODEPOINTS[i])
+					<< std::dec << " (" << width << "x" << height << " is larger than the " << ATLAS_SIZE << "x"
+					<< ATLAS_SIZE << " atlas): " << path << std::endl;
+			stbtt_FreeSDF(sdfBitmap, nullptr);
+			continue;
+		}
+
+		if (penX + static_cast<uint32_t>(width) > ATLAS_SIZE) {
+			penX = 0;
+			penY += rowHeight + GLYPH_GAP;
+			rowHeight = 0;
+		}
+
+		if (penY + static_cast<uint32_t>(height) > ATLAS_SIZE) {
+			std::cerr << "[gl2d] skipped extra symbol U+" << std::hex << static_cast<uint32_t>(EXTRA_CODEPOINTS[i])
+					<< std::dec << " (no room left in the atlas): " << path << std::endl;
+			stbtt_FreeSDF(sdfBitmap, nullptr);
+			continue;
+		}
+
+		for (int row = 0; row < height; ++row) {
+			for (int col = 0; col < width; ++col) {
+				size_t dst = static_cast<size_t>(penY + static_cast<uint32_t>(row)) * ATLAS_SIZE +
+						(penX + static_cast<uint32_t>(col));
+				atlasAlpha[dst] = sdfBitmap[static_cast<size_t>(row) * width + col];
+			}
+		}
+
+		extraGlyphs[i].texCoordMin = Vec2(static_cast<float>(penX) / static_cast<float>(ATLAS_SIZE),
+				static_cast<float>(penY) / static_cast<float>(ATLAS_SIZE));
+		extraGlyphs[i].texCoordMax =
+				Vec2(static_cast<float>(penX + static_cast<uint32_t>(width)) / static_cast<float>(ATLAS_SIZE),
+						static_cast<float>(penY + static_cast<uint32_t>(height)) / static_cast<float>(ATLAS_SIZE));
+		extraGlyphs[i].size = Vec2(static_cast<float>(width), static_cast<float>(height));
+		extraGlyphs[i].bearing = Vec2(static_cast<float>(xoff), static_cast<float>(yoff));
+
+		penX += static_cast<uint32_t>(width) + GLYPH_GAP;
+		rowHeight = std::max(rowHeight, static_cast<uint32_t>(height));
+
+		stbtt_FreeSDF(sdfBitmap, nullptr);
+	}
+
 	/* Uploaded as-is into a Format::Alpha texture, for the same reason Font.cpp does with its
 	 * coverage bitmap: it samples as (1, 1, 1, distance), so the SDF shader's texture(...).a still
 	 * reads the baked distance and v_Color's tint multiplies cleanly, at a quarter of the 1024x1024
@@ -261,6 +345,7 @@ SdfFont::SdfFont(const std::string& path) : lineHeight(0.0f), ascent(0.0f) {
 		std::cerr << "[gl2d] failed to compile the SDF text shader: " << path << std::endl;
 		texture.reset();
 		glyphs.clear();
+		extraGlyphs.clear();
 	}
 }
 
@@ -272,11 +357,21 @@ const SdfFont::Glyph* SdfFont::getGlyph(char32_t codepoint) const {
 	/* Checked against glyphs.size(), not CODEPOINT_COUNT -- see the identical comment on
 	 * Font::getGlyph (Font.cpp): a font rejected before glyphs.resize(CODEPOINT_COUNT) runs (an
 	 * unreadable file, a CFF font, glyphs that don't fit the atlas) leaves glyphs empty. */
-	if (codepoint < FIRST_CODEPOINT || codepoint - FIRST_CODEPOINT >= glyphs.size()) {
-		return nullptr;
+	if (codepoint >= FIRST_CODEPOINT && codepoint - FIRST_CODEPOINT < glyphs.size()) {
+		return &glyphs[codepoint - FIRST_CODEPOINT];
 	}
 
-	return &glyphs[codepoint - FIRST_CODEPOINT];
+	/* EXTRA_CODEPOINTS aren't contiguous with FIRST_CODEPOINT or with each other, so they can't be
+	 * looked up by subtraction like the range above -- see the identical fallback on Font::getGlyph
+	 * (Font.cpp). extraGlyphs.size() rather than EXTRA_CODEPOINT_COUNT for the same reason
+	 * glyphs.size() is checked above: left empty by a font that failed to load or pack. */
+	for (size_t i = 0; i < extraGlyphs.size(); ++i) {
+		if (EXTRA_CODEPOINTS[i] == codepoint) {
+			return &extraGlyphs[i];
+		}
+	}
+
+	return nullptr;
 }
 
 const std::shared_ptr<Texture2D>& SdfFont::getTexture() const {

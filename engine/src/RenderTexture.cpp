@@ -7,7 +7,7 @@
 namespace gl2d {
 
 RenderTexture::RenderTexture(uint32_t width, uint32_t height) :
-		rendererId(0), width(width), height(height) {
+		rendererId(0), depthStencilRenderbuffer(0), width(width), height(height) {
 	texture = std::make_shared<Texture2D>(width, height);
 	if (!texture->isValid()) {
 		std::cerr << "[gl2d] render texture failed: underlying texture allocation failed" << std::endl;
@@ -31,12 +31,26 @@ RenderTexture::RenderTexture(uint32_t width, uint32_t height) :
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
 			texture->getRendererId(), 0);
 
+	/* Combined depth/stencil renderbuffer: only the stencil half is ever used (see the class
+	 * documentation), but GL_DEPTH24_STENCIL8 is the broadly-supported combined format, where a
+	 * stencil-only GL_STENCIL_INDEX8 renderbuffer's support is less consistent across GL 3.3 core
+	 * drivers. Depth stays untouched because GL_DEPTH_TEST is never enabled anywhere in this engine. */
+	glGenRenderbuffers(1, &depthStencilRenderbuffer);
+	glBindRenderbuffer(GL_RENDERBUFFER, depthStencilRenderbuffer);
+	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, static_cast<int>(width),
+			static_cast<int>(height));
+	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER,
+			depthStencilRenderbuffer);
+	glBindRenderbuffer(GL_RENDERBUFFER, 0);
+
 	GLenum drawBuffer = GL_COLOR_ATTACHMENT0;
 	glDrawBuffers(1, &drawBuffer);
 
 	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
 		std::cerr << "[gl2d] render texture framebuffer incomplete" << std::endl;
 		glBindFramebuffer(GL_FRAMEBUFFER, static_cast<uint32_t>(previousFramebuffer));
+		glDeleteRenderbuffers(1, &depthStencilRenderbuffer);
+		depthStencilRenderbuffer = 0;
 		glDeleteFramebuffers(1, &rendererId);
 		rendererId = 0;
 		texture.reset();
@@ -51,6 +65,7 @@ RenderTexture::RenderTexture(uint32_t width, uint32_t height) :
 }
 
 RenderTexture::~RenderTexture() {
+	glDeleteRenderbuffers(1, &depthStencilRenderbuffer);
 	glDeleteFramebuffers(1, &rendererId);
 }
 

@@ -21,8 +21,9 @@ namespace gl2d {
  * Its local bounding box has `(0, 0)` at the top-left corner of the first line (see
  * `getLocalBounds`); combine with `Transformable::setOrigin` to rotate or scale around a different
  * pivot, e.g. its center. Only codepoints in the font's baked range render (`SdfFont::FIRST_CODEPOINT`/
- * `CODEPOINT_COUNT`, printable ASCII plus Latin-1 Supplement); `'\n'` starts a new line, and any other
- * unsupported codepoint is silently skipped -- exactly like `Text`.
+ * `CODEPOINT_COUNT`, printable ASCII plus Latin-1 Supplement, plus `SdfFont::EXTRA_CODEPOINTS`' handful
+ * of UI symbols); `'\n'` starts a new line, and any other unsupported codepoint is silently skipped --
+ * exactly like `Text`.
  *
  * Each glyph quad draws through the font's own SDF shader (`SdfFont::getShader`), which
  * `RenderWindow::drawQuad` treats as a custom shader. Every glyph of one `SdfText` shares that

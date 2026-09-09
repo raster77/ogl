@@ -100,6 +100,23 @@ void drawHud(gl2d::Canvas& canvas, std::size_t selectedColor, float brushWidth, 
 	canvas.restore();
 }
 
+/**
+ * Returns the palette index whose HUD swatch contains windowPosition, or std::nullopt if it falls
+ * outside every swatch -- kept in step with drawHud's swatch layout (same origin, size, spacing).
+ */
+std::optional<std::size_t> hitTestSwatch(gl2d::Vec2 windowPosition) {
+	float x = SWATCH_MARGIN;
+	float y = (static_cast<float>(HUD_HEIGHT) - SWATCH_SIZE) * 0.5f;
+	for (std::size_t i = 0; i < PALETTE_SIZE; ++i) {
+		if (windowPosition.x >= x && windowPosition.x <= x + SWATCH_SIZE && windowPosition.y >= y
+				&& windowPosition.y <= y + SWATCH_SIZE) {
+			return i;
+		}
+		x += SWATCH_SIZE + SWATCH_SPACING;
+	}
+	return std::nullopt;
+}
+
 } /* namespace */
 
 int main() {
@@ -148,7 +165,12 @@ int main() {
 			} else if (const auto* pressed = event->getIf<gl2d::Event::MouseButtonPressed>()) {
 				gl2d::Vec2 local(pressed->position.x, pressed->position.y - static_cast<float>(HUD_HEIGHT));
 				if (local.y < 0.0f) {
-					/* Click landed in the HUD strip, not the canvas -- nothing to paint. */
+					/* Click landed in the HUD strip -- nothing to paint, but it may hit a swatch. */
+					if (pressed->button == gl2d::Mouse::Button::Left) {
+						if (std::optional<std::size_t> swatch = hitTestSwatch(pressed->position)) {
+							selectedColor = *swatch;
+						}
+					}
 				} else if (pressed->button == gl2d::Mouse::Button::Left) {
 					drawing = true;
 					lastPosition = local;

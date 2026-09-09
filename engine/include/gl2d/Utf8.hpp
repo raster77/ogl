@@ -23,6 +23,19 @@ namespace gl2d {
  */
 std::u32string decodeUtf8(const std::string& utf8);
 
+/**
+ * @brief Decodes a UTF-8 byte string into an existing codepoint buffer, reusing its capacity.
+ *
+ * Same decoding as the returning overload above, which is written in terms of this one -- the only
+ * difference is that `result` is cleared rather than allocated, so a caller holding a scratch
+ * buffer across frames (`Canvas::scratchCodepoints`, feeding `fillText`/`strokeText`) decodes on
+ * the render path without a heap allocation per call.
+ *
+ * @param utf8 UTF-8 encoded string.
+ * @param result Buffer to decode into; cleared first, never shrunk.
+ */
+void decodeUtf8(const std::string& utf8, std::u32string& result);
+
 } /* namespace gl2d */
 
 #endif /* UTF8_HPP_ */

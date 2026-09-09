@@ -21,8 +21,11 @@ namespace gl2d {
  * Supplement (through `U+00FF`/`'ÿ'`), covering accented Western European letters (é, à, ù, ç, ü,
  * ...) alongside plain ASCII; it wastes a handful of atlas slots on Latin-1's non-printable
  * `U+0080`-`U+009F` block (baked the same harmless way an unbaked/inkless codepoint like `' '`
- * already is) rather than special-casing a gap in an otherwise contiguous range. A codepoint outside
- * it is silently skipped by `Text`, the same as any other unbaked one.
+ * already is) rather than special-casing a gap in an otherwise contiguous range. `EXTRA_CODEPOINTS`
+ * are baked too, individually rather than as part of that range -- a handful of common UI symbols
+ * (arrows, bullet, check/cross marks) too far from Latin-1 and from each other in Unicode to fold
+ * into it without wasting the atlas. A codepoint outside both is silently skipped by `Text`, the same
+ * as any other unbaked one.
  *
  * The atlas belongs to the OpenGL context that was current when it was baked, and follows the same
  * destruction-order rule as any `Texture2D`: destroy every `Font` before the `RenderWindow` that owns
@@ -47,6 +50,46 @@ public:
 
 	/** @brief Width and height of the square atlas texture glyphs are baked into. */
 	static constexpr uint32_t ATLAS_SIZE = 512;
+
+	/**
+	 * @brief Extra symbols baked individually alongside the `FIRST_CODEPOINT`/`CODEPOINT_COUNT`
+	 * Latin-1 range: common UI glyphs that sit in Unicode blocks (Geometric Shapes, Arrows,
+	 * Miscellaneous Symbols, Enclosed Alphanumerics, Miscellaneous Technical, Mathematical
+	 * Operators) too far from Latin-1 and from each other to bake as one contiguous
+	 * `stbtt_BakeFontBitmap` range without wasting the atlas on thousands of unwanted codepoints in
+	 * between. `'+'`/`U+002B` and `'×'`/`U+00D7` are deliberately not listed here even though a caller
+	 * might reach for them alongside `'−'`/`U+2212` below: both already fall inside the Latin-1 range
+	 * above, so adding them here would bake the same glyph twice.
+	 *
+	 * Whether one of these actually shows ink depends entirely on the loaded font -- most of this set
+	 * sits outside what a typical text font ships (verified against `assets/Roboto-Regular.ttf`: only
+	 * `'•'`, `'−'`, `'≤'`, `'≥'` and `'≠'` resolve to a real outline in it; `assets/dejavu-sans.condensed.ttf`,
+	 * vendored specifically to supply this set, covers all but `'ⓘ'`/`U+24D8` and `'⌕'`/`U+2315`). A
+	 * codepoint the loaded font has no glyph for -- checked via `stbtt_FindGlyphIndex` before baking,
+	 * not inferred from an empty bitmap -- still gets a valid `getGlyph` entry, zero-sized like any
+	 * other inkless codepoint (e.g. `' '` in the main range), rather than `nullptr` or a failed `Font`.
+	 * The explicit check matters here in a way it wouldn't for the main range: `stbtt_GetCodepointBitmap`
+	 * silently substitutes glyph 0 (`.notdef`) for a codepoint the font lacks, and unlike
+	 * `assets/Roboto-Regular.ttf`'s conveniently empty `.notdef`, plenty of fonts (`dejavu-sans.condensed.ttf`
+	 * included) draw a visible placeholder box for it -- left unchecked, that box gets baked and shown
+	 * in place of a genuinely absent icon instead of nothing.
+	 */
+	static constexpr char32_t EXTRA_CODEPOINTS[] = {
+		U'▲', U'▼', U'◀', U'▶',
+		U'←', U'→', U'↑', U'↓',
+		U'↻', U'↺',
+		U'✓', U'✗',
+		U'⚠', U'ⓘ',
+		U'⚙',
+		U'⌕',
+		U'★', U'☆',
+		U'☑', U'☐',
+		U'•',
+		U'−', U'≤', U'≥', U'≠',
+	};
+
+	/** @brief Number of symbols in `EXTRA_CODEPOINTS`. */
+	static constexpr uint32_t EXTRA_CODEPOINT_COUNT = sizeof(EXTRA_CODEPOINTS) / sizeof(EXTRA_CODEPOINTS[0]);
 
 	/**
 	 * @brief Metrics and atlas placement of one baked glyph, all in pixels at `BAKED_PIXEL_HEIGHT`.
@@ -91,7 +134,7 @@ public:
 	 *
 	 * @param codepoint Unicode codepoint to look up.
 	 * @return The glyph's metrics and atlas placement, or `nullptr` if the codepoint falls outside
-	 * the baked codepoint range.
+	 * the baked `FIRST_CODEPOINT`/`CODEPOINT_COUNT` range and isn't one of `EXTRA_CODEPOINTS` either.
 	 */
 	const Glyph* getGlyph(char32_t codepoint) const;
 
@@ -128,6 +171,7 @@ public:
 private:
 	std::shared_ptr<Texture2D> texture;
 	std::vector<Glyph> glyphs;
+	std::vector<Glyph> extraGlyphs;
 	float lineHeight;
 	float ascent;
 	float descent;

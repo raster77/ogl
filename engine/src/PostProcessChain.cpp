@@ -126,6 +126,16 @@ void PostProcessChain::display() {
 			continue;
 		}
 
+		/* A ping-pong target can fail to allocate (out of VRAM, a 0x0 chain size) without isValid()
+		 * catching it -- that only checks sceneTarget. Skipping the effect here, leaving source
+		 * unchanged, is what window.display(destination) below would otherwise assert on in debug (the
+		 * target switch failing to move activeRenderView to a target that was never bound) or, in
+		 * release, silently push the batch into whatever target was active before. */
+		if (!pingPongTargets[destinationIndex] || !pingPongTargets[destinationIndex]->isValid()) {
+			destinationIndex = 1 - destinationIndex;
+			continue;
+		}
+
 		RenderTexture& destination = *pingPongTargets[destinationIndex];
 		PostProcessContext context{ window, source, sceneTarget->getTexture(), destination };
 		effect->apply(context);

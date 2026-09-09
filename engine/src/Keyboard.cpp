@@ -14,8 +14,14 @@ namespace gl2d {
  * next to the GLFW callbacks in `RenderWindow.cpp`, the one other place that talks to GLFW key
  * codes.
  *
+ * Every other `Keyboard::Key` maps to a real GLFW code, so -Wswitch (armed as -Werror=switch) is
+ * what forces a key added later to be given its mapping here -- exactly as `toGlfwButton` relies
+ * on it for `Mouse::Button`. A `default:` would instead have such a key silently report "not
+ * pressed" forever. The unreachable return past the switch is only there to satisfy the
+ * compiler's flow analysis.
+ *
  * @param key Key to translate.
- * @return The matching `GLFW_KEY_*` constant, or -1 if there is none (e.g. `Key::Unknown`).
+ * @return The matching `GLFW_KEY_*` constant, or -1 for `Key::Unknown`.
  */
 static int toGlfwKey(Keyboard::Key key) {
 	switch (key) {
@@ -120,8 +126,9 @@ static int toGlfwKey(Keyboard::Key key) {
 		case Keyboard::Key::F14: return GLFW_KEY_F14;
 		case Keyboard::Key::F15: return GLFW_KEY_F15;
 		case Keyboard::Key::Pause: return GLFW_KEY_PAUSE;
-		default: return -1;
+		case Keyboard::Key::Unknown: return -1;
 	}
+	return -1;
 }
 
 bool Keyboard::isKeyPressed(const RenderWindow& window, Key key) {

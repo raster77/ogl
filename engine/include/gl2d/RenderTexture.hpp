@@ -23,8 +23,12 @@ namespace gl2d {
  * destroy every `RenderTexture` before the `RenderWindow` that owns the context -- declaring it
  * after the window is enough, since destruction runs in reverse order.
  *
- * Has no depth or stencil attachment, matching the engine's 2D, no-depth-test rendering model
- * (see `RenderWindow`): draw order is drawing order, both on screen and into a `RenderTexture`.
+ * Carries a combined depth/stencil renderbuffer attachment alongside its color texture. Unused for
+ * depth -- this engine keeps `GL_DEPTH_TEST` off throughout (see `RenderWindow`), so draw order
+ * stays drawing order, both on screen and into a `RenderTexture` -- but read and written by
+ * `Canvas::clip()`'s exact-shape clip mask (`RenderWindow::beginClipMaskBuild`/`addClipMaskLayer`/
+ * `endClipMaskBuild`), the one feature in this engine that needs a stencil buffer, and needs one on
+ * whichever render target a `Canvas` is currently drawing into, this one included.
  *
  * Its default view Y-flips its projection like every other `gl2d` view (world `y = 0` maps to the
  * *top* of the target), which makes texel row 0 of the underlying color texture the *bottom* row of
@@ -48,7 +52,8 @@ public:
 	RenderTexture(uint32_t width, uint32_t height);
 
 	/**
-	 * @brief Deletes the underlying framebuffer object; the color texture is released with it.
+	 * @brief Deletes the underlying framebuffer object; the color texture and depth/stencil
+	 * renderbuffer are released with it.
 	 */
 	~RenderTexture();
 
@@ -111,6 +116,7 @@ private:
 	friend class RenderWindow;
 
 	uint32_t rendererId;
+	uint32_t depthStencilRenderbuffer;
 	uint32_t width;
 	uint32_t height;
 	std::shared_ptr<Texture2D> texture;

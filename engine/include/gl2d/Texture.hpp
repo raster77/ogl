@@ -180,21 +180,52 @@ public:
 	bool isMipmapped() const;
 
 	/**
-	 * @brief Sets whether this texture wraps by repeating instead of clamping to its edge.
+	 * @brief Sets whether this texture wraps by repeating instead of clamping to its edge, along
+	 * both axes.
 	 *
 	 * Textures clamp to their edge (`GL_CLAMP_TO_EDGE`) by default; tiling a texture across a mesh
 	 * (e.g. a tilemap) needs `true` (`GL_REPEAT`) instead. A no-op if this texture failed to load.
+	 * Equivalent to `setRepeat(repeat, repeat)`.
 	 *
 	 * @param repeat `true` to repeat, `false` to clamp to edge.
 	 */
 	void setRepeat(bool repeat);
 
 	/**
-	 * @brief Tells whether this texture wraps by repeating instead of clamping to its edge.
+	 * @brief Sets whether this texture wraps by repeating instead of clamping to its edge, per axis
+	 * -- the `CanvasPattern::Repetition::RepeatX`/`RepeatY` case, which repeats along one axis while
+	 * clamping the other. A no-op if this texture failed to load.
 	 *
-	 * @return `true` if repeating, `false` if clamping to edge.
+	 * @param repeatX `true` to repeat horizontally (`GL_TEXTURE_WRAP_S`), `false` to clamp.
+	 * @param repeatY `true` to repeat vertically (`GL_TEXTURE_WRAP_T`), `false` to clamp.
+	 */
+	void setRepeat(bool repeatX, bool repeatY);
+
+	/**
+	 * @brief Tells whether this texture wraps by repeating instead of clamping to its edge, on both
+	 * axes.
+	 *
+	 * @return `true` if repeating on both axes, `false` if either axis clamps to edge.
 	 */
 	bool isRepeated() const;
+
+	/**
+	 * @brief Tells whether this texture wraps by repeating instead of clamping to its edge, along
+	 * its horizontal axis alone -- unlike `isRepeated()`, which only reports `true` when both axes
+	 * repeat.
+	 *
+	 * @return `true` if repeating horizontally (`GL_TEXTURE_WRAP_S`), `false` if clamping.
+	 */
+	bool isRepeatedX() const;
+
+	/**
+	 * @brief Tells whether this texture wraps by repeating instead of clamping to its edge, along
+	 * its vertical axis alone -- unlike `isRepeated()`, which only reports `true` when both axes
+	 * repeat.
+	 *
+	 * @return `true` if repeating vertically (`GL_TEXTURE_WRAP_T`), `false` if clamping.
+	 */
+	bool isRepeatedY() const;
 
 	/**
 	 * @brief Compares two textures by their underlying OpenGL texture id.
@@ -236,7 +267,8 @@ private:
 	Format format;
 	std::string path;
 	bool smooth;
-	bool repeated;
+	bool repeatedX;
+	bool repeatedY;
 	bool mipmapped = false;
 	bool pixelsFlipped = false;
 };

@@ -2,6 +2,7 @@
 #define PRIMITIVEARRAY_HPP_
 
 #include "gl2d/Drawable.hpp"
+#include "gl2d/PrimitiveCache.hpp"
 #include "gl2d/Transformable.hpp"
 #include "gl2d/Vertex.hpp"
 
@@ -107,6 +108,16 @@ protected:
 private:
 	PrimitiveType type;
 	std::vector<Vertex> vertices;
+
+	/* Lets draw() hand RenderWindow::drawPrimitives's cached overload a persistent GPU buffer instead
+	 * of the plain one's shared scratch buffer -- worthwhile here specifically because this class's
+	 * documented use case (large, static debug/GIS-style geometry, see the geomap example) is redrawn
+	 * every frame with an unchanged transform far more often than its vertices actually change.
+	 * geometryDirty starts true so the very first draw always uploads, and is set again by every
+	 * mutator below; both are mutable since draw() is const, the same reasoning as
+	 * Transformable::cachedTransform. */
+	mutable PrimitiveCache gpuCache;
+	mutable bool geometryDirty = true;
 };
 
 } /* namespace gl2d */

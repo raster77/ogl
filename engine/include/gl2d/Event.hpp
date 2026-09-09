@@ -5,6 +5,7 @@
 #include "gl2d/Math.hpp"
 #include "gl2d/Mouse.hpp"
 
+#include <type_traits>
 #include <variant>
 
 namespace gl2d {
@@ -134,16 +135,28 @@ public:
 		Vec2 position;
 	};
 
+private:
+	/* Named ahead of the constructor below so its `requires`-clause can reference it: without the
+	 * constraint, an unrelated type (`Event e(42);`) compiled anyway and failed deep inside
+	 * std::variant's own overload resolution instead of at this call site. */
+	using Payload = std::variant<Closed, Resized, FocusGained, FocusLost, TextEntered, KeyPressed,
+			KeyReleased, MouseMoved, MouseEntered, MouseLeft, MouseButtonPressed,
+			MouseButtonReleased, MouseWheelScrolled>;
+
+public:
 	/**
 	 * @brief Builds an event wrapping a concrete payload.
 	 *
 	 * Not `explicit`, so a payload can be handed straight to code expecting an `Event` (e.g.
-	 * `RenderWindow`'s internal event queue).
+	 * `RenderWindow`'s internal event queue). Constrained to the nested payload types above, so
+	 * passing an unrelated type is a clear error at the call site rather than a failure inside
+	 * `std::variant`'s own constructor overload resolution.
 	 *
 	 * @tparam T One of the nested payload types above.
 	 * @param event Payload to wrap.
 	 */
 	template <typename T>
+	requires std::is_constructible_v<Payload, const T&>
 	Event(const T& event) : data(event) {
 	}
 
@@ -170,9 +183,7 @@ public:
 	}
 
 private:
-	std::variant<Closed, Resized, FocusGained, FocusLost, TextEntered, KeyPressed, KeyReleased,
-			MouseMoved, MouseEntered, MouseLeft, MouseButtonPressed, MouseButtonReleased,
-			MouseWheelScrolled> data;
+	Payload data;
 };
 
 } /* namespace gl2d */

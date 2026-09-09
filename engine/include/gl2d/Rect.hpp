@@ -43,6 +43,9 @@ public:
 
 	/** @brief Height, in texels; negative flips vertically when the rect is sampled. */
 	int32_t height;
+
+	/** @brief Compares two rects component-wise. */
+	constexpr bool operator==(const IntRect&) const = default;
 };
 
 } /* namespace gl2d */

@@ -612,6 +612,45 @@ int main() {
 	check("textBaseline Bottom: ink appears above the anchor y", regionHasInk(15, 90, 100, 160, h, 0, 0, 0));
 	canvas.setTextBaseline(gl2d::TextBaseline::Alphabetic);
 
+	std::printf("strokeText:\n");
+	/* Reuses the exact box the fillText block above proved empty ("no ink well to the left of the
+	 * text", regionHasInk(0, 90, 15, 160, ...) == false for a plain, unstroked "Hi") as the
+	 * discriminator here: strokeText's dilation-by-offset-blit approximation (see Canvas.hpp) should
+	 * push ink into that same box once the line width's half-width reaches past the glyph's own left
+	 * bearing, and should not at a line width too thin to reach it. */
+	canvas.setStrokeColor(gl2d::Color::WHITE);
+
+	window.clear(gl2d::Color(0, 0, 0));
+	canvas.setLineWidth(20.0f);
+	canvas.strokeText("Hi", 20.0f, 150.0f);
+	flush(window);
+	check("strokeText at a wide line width dilates ink left of fillText's own footprint",
+			regionHasInk(0, 90, 15, 160, h, 0, 0, 0));
+
+	window.clear(gl2d::Color(0, 0, 0));
+	canvas.setLineWidth(1.0f);
+	canvas.strokeText("Hi", 20.0f, 150.0f);
+	flush(window);
+	check("strokeText at a thin line width still stays within fillText's own footprint",
+			!regionHasInk(0, 90, 15, 160, h, 0, 0, 0));
+	check("strokeText at a thin line width still draws something",
+			regionHasInk(15, 90, right + 5, 160, h, 0, 0, 0));
+
+	window.clear(gl2d::Color(0, 0, 0));
+	canvas.setLineWidth(0.0f);
+	canvas.strokeText("Hi", 20.0f, 150.0f);
+	flush(window);
+	check("strokeText with lineWidth 0 draws nothing", !regionHasInk(0, 0, 240, 240, h, 0, 0, 0));
+
+	window.clear(gl2d::Color(0, 0, 0));
+	canvas.setLineWidth(20.0f);
+	noFontCanvas.strokeText("Hi", 20.0f, 150.0f);
+	flush(window);
+	check("strokeText with no font set draws nothing", !regionHasInk(0, 0, 240, 240, h, 0, 0, 0));
+
+	canvas.setLineWidth(1.0f);
+	canvas.setStrokeColor(gl2d::Color::BLACK);
+
 	std::printf("drawImage:\n");
 	auto texture = std::make_shared<gl2d::Texture2D>(2, 2, gl2d::Texture2D::Format::RGBA);
 	texture->setSmooth(false);
@@ -711,6 +750,106 @@ int main() {
 		check("stroke gradient: right end reads the last stop", right[2] > 200 && right[0] < 60);
 	}
 	canvas.setStrokeGradient(nullptr);
+
+	std::printf("patterns (batched drawQuad path, antialiasing off):\n");
+	canvas.setAntialiasing(false);
+	window.clear(gl2d::Color(0, 0, 0));
+	{
+		auto pattern = canvas.createPattern(texture, gl2d::PatternRepetition::Repeat);
+		canvas.setFillPattern(pattern);
+		canvas.fillRect(20, 20, 8, 8);
+	}
+	flush(window);
+	check("getFillPattern is set", static_cast<bool>(canvas.getFillPattern()));
+	check("setFillPattern cleared the gradient", !canvas.getFillGradient());
+	/* texture is the 2x2 RGBA swatch from the drawImage section above (red/green top row, blue/
+	 * yellow bottom row), sampled with GL_NEAREST -- CanvasPattern::texCoordAt is unrelated to the
+	 * shape's own origin, tiling from *world* (0, 0), so these only land on exact texel centers
+	 * because 20 (the rect's origin) happens to be a multiple of the texture's 2-unit tile size. */
+	pixelIs("pattern fill: tile (0,0) red", 20, 21, h, 255, 0, 0);
+	pixelIs("pattern fill: tile (1,0) green", 21, 21, h, 0, 255, 0);
+	pixelIs("pattern fill: tile (0,1) blue", 20, 22, h, 0, 0, 255);
+	pixelIs("pattern fill: tile (1,1) yellow", 21, 22, h, 255, 255, 0);
+	pixelIs("pattern fill: repeats into a second tile", 22, 21, h, 255, 0, 0);
+	canvas.setAntialiasing(true);
+
+	std::printf("patterns (feathered/vertex path, antialiasing on):\n");
+	window.clear(gl2d::Color(0, 0, 0));
+	{
+		auto pattern = canvas.createPattern(texture, gl2d::PatternRepetition::Repeat);
+		canvas.setFillPattern(pattern);
+		canvas.fillRect(20, 20, 8, 8);
+	}
+	flush(window);
+	pixelIs("antialiased pattern fill: tile (0,0) red", 20, 21, h, 255, 0, 0);
+	pixelIs("antialiased pattern fill: tile (1,0) green", 21, 21, h, 0, 255, 0);
+
+	std::printf("patterns (setFillColor clears a pattern, back to flat):\n");
+	window.clear(gl2d::Color(0, 0, 0));
+	canvas.setFillColor(gl2d::Color(0, 200, 0));
+	canvas.fillRect(20, 20, 200, 40);
+	flush(window);
+	check("getFillPattern is empty again", !canvas.getFillPattern());
+	pixelIs("flat color fill after clearing the pattern", 120, 40, h, 0, 200, 0);
+
+	std::printf("patterns (fill(), triangulated path rather than fillRect's quad):\n");
+	window.clear(gl2d::Color(0, 0, 0));
+	{
+		auto pattern = canvas.createPattern(texture, gl2d::PatternRepetition::Repeat);
+		canvas.beginPath();
+		canvas.moveTo(20, 20);
+		canvas.lineTo(28, 20);
+		canvas.lineTo(28, 28);
+		canvas.lineTo(20, 28);
+		canvas.closePath();
+		canvas.setFillPattern(pattern);
+		canvas.fill();
+	}
+	flush(window);
+	pixelIs("fill() pattern: tile (0,0) red", 20, 21, h, 255, 0, 0);
+	pixelIs("fill() pattern: tile (1,0) green", 21, 21, h, 0, 255, 0);
+	canvas.setFillPattern(nullptr);
+
+	std::printf("patterns (stroke):\n");
+	window.clear(gl2d::Color(0, 0, 0));
+	{
+		auto pattern = canvas.createPattern(texture, gl2d::PatternRepetition::Repeat);
+		canvas.beginPath();
+		canvas.moveTo(20, 120);
+		canvas.lineTo(220, 120);
+		canvas.setLineWidth(8);
+		canvas.setStrokePattern(pattern);
+		canvas.stroke();
+	}
+	flush(window);
+	check("getStrokePattern is set", static_cast<bool>(canvas.getStrokePattern()));
+	check("setStrokePattern cleared the gradient", !canvas.getStrokeGradient());
+	check("stroke pattern: ink drawn along the line", regionHasInk(20, 117, 220, 124, h, 0, 0, 0));
+	check("stroke pattern: no ink above the line", !regionHasInk(20, 100, 220, 114, h, 0, 0, 0));
+	canvas.setStrokePattern(nullptr);
+
+	std::printf("patterns (repetition sets the texture's wrap mode):\n");
+	{
+		canvas.createPattern(texture, gl2d::PatternRepetition::Repeat);
+		check("Repeat wraps both axes", texture->isRepeated());
+		canvas.createPattern(texture, gl2d::PatternRepetition::NoRepeat);
+		check("NoRepeat clamps both axes", !texture->isRepeated());
+		canvas.createPattern(texture, gl2d::PatternRepetition::RepeatX);
+		check("RepeatX leaves the Y axis clamped (not fully repeated)", !texture->isRepeated());
+		canvas.createPattern(texture, gl2d::PatternRepetition::RepeatY);
+		check("RepeatY leaves the X axis clamped (not fully repeated)", !texture->isRepeated());
+	}
+
+	std::printf("patterns (invalid texture is a no-op, like drawImage):\n");
+	window.clear(gl2d::Color(10, 10, 10));
+	{
+		auto invalidPattern = canvas.createPattern(nullptr, gl2d::PatternRepetition::Repeat);
+		canvas.setFillPattern(invalidPattern);
+		canvas.fillRect(20, 20, 40, 40);
+	}
+	flush(window);
+	pixelIs("invalid pattern fill draws nothing", 40, 40, h, 10, 10, 10);
+	canvas.setFillPattern(nullptr);
 
 	std::printf("globalCompositeOperation honours globalAlpha (premultiplied source):\n");
 	/* Multiply and Screen have no SrcAlpha blend factor to spare -- it is already spent on DstColor

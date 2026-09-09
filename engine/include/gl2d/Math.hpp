@@ -419,6 +419,20 @@ constexpr Vec3 transformPoint2D(const Mat4& transform, float x, float y) {
 			m[2] * x + m[6] * y + m[14]);
 }
 
+/**
+ * @brief Straight-line distance between two points.
+ *
+ * Not `constexpr` like the rest of this file: `std::sqrt` isn't, for the same reason
+ * `Mat4::rotateZ` lives in `Math.cpp` instead of here. Shared by `Path2D`'s own curve/arc
+ * flattening (`buildEllipseArcPoints`/`buildQuadraticBezierPoints`/`buildCubicBezierPoints`) and
+ * `Canvas`'s equivalent geometry, rather than each recomputing it by hand.
+ *
+ * @param a First point.
+ * @param b Second point.
+ * @return The straight-line distance between `a` and `b`.
+ */
+float distance(const Vec2& a, const Vec2& b);
+
 } /* namespace gl2d */
 
 #endif /* MATH_HPP_ */

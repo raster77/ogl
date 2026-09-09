@@ -32,6 +32,13 @@ struct Vertex {
 
 	/** @brief Vertex color. */
 	Color color = Color::WHITE;
+
+	/** @brief Texture coordinate, `(0, 0)` by default. Only meaningful when `RenderWindow::
+	 * drawPrimitives` is given a texture -- ignored (and left unsampled, same as a default-
+	 * constructed vertex) otherwise, matching `PrimitiveArray`'s existing per-vertex-colored,
+	 * untextured usage. `Canvas` is the one caller that sets this, for `CanvasPattern`-filled
+	 * geometry. */
+	Vec2 texCoord;
 };
 
 } /* namespace gl2d */

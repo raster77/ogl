@@ -8,6 +8,7 @@
 #include "gl2d/Event.hpp"
 #include "gl2d/Math.hpp"
 #include "gl2d/PrimitiveArray.hpp"
+#include "gl2d/PrimitiveCache.hpp"
 #include "gl2d/Rect.hpp"
 #include "gl2d/RenderStates.hpp"
 #include "gl2d/RenderTexture.hpp"
@@ -272,6 +273,24 @@ public:
 	Vec2 mapCoordsToPixel(const Vec2& point, const View& view) const;
 
 	/**
+	 * @brief Converts a world position to its pixel position in the *active render target*, through
+	 * that target's own active view.
+	 *
+	 * Unlike `mapCoordsToPixel(const Vec2&)`, which always projects through the window's own
+	 * `getView()`/`getWidth()`/`getHeight()`, this uses whichever view and dimensions
+	 * `setRenderTarget`/`clear(RenderTexture&, ...)` last made active -- the window's own if nothing
+	 * else was, a `RenderTexture`'s otherwise. This is the conversion `setScissor`'s rectangle is
+	 * defined against (see its own documentation), so anything computing a scissor rectangle from
+	 * world-space geometry -- `Canvas::clip()` is the one caller today -- must use this rather than
+	 * `mapCoordsToPixel`, or the rectangle comes out wrong whenever a `RenderTexture` is active.
+	 *
+	 * @param point Position in world coordinates.
+	 * @return The matching position in the active render target's pixels, with `(0, 0)` at its
+	 * top-left corner.
+	 */
+	Vec2 mapCoordsToActiveTargetPixel(const Vec2& point) const;
+
+	/**
 	 * @brief Restricts drawing to a rectangular region of the active render target, discarding
 	 * fragments outside it.
 	 *
@@ -309,6 +328,109 @@ public:
 	 * test is currently disabled (the default, or after `resetScissor`).
 	 */
 	std::optional<IntRect> getScissor() const;
+
+	/**
+	 * @brief Reads a rectangle of pixels back from the active render target's color buffer, in
+	 * support of `Canvas::getImageData` -- the primitive it's built on.
+	 *
+	 * Flushes any pending batched geometry first, so a read immediately after a draw call sees it.
+	 * `rect` is clamped to the active render target's own bounds before reading; the part of
+	 * `outRgba` corresponding to whatever falls outside is left untouched rather than zeroed, since
+	 * this has no opinion on what a caller wants there -- `Canvas::getImageData` passes an
+	 * already-zeroed buffer, so that part reads back as transparent black, matching the real API.
+	 *
+	 * @param rect Rectangle to read, in framebuffer pixels with `(0, 0)` at the top-left corner of
+	 * the active render target -- the same convention `setScissor` takes. A non-positive width or
+	 * height reads nothing, same as a rectangle entirely outside the target.
+	 * @param outRgba Destination buffer: `rect.height` rows of `rect.width` RGBA pixels each, top
+	 * row first, already sized `rect.width * rect.height * 4` bytes by the caller.
+	 */
+	void readPixels(const IntRect& rect, uint8_t* outRgba);
+
+	/**
+	 * @brief Overwrites a rectangle of the active render target's color buffer with raw pixel
+	 * data, in support of `Canvas::putImageData` -- the primitive it's built on.
+	 *
+	 * An unconditional overwrite, not a draw: bypasses blending, the active view and any scissor/
+	 * stencil clip entirely (both temporarily disabled around the copy and restored after),
+	 * matching the real API's own "no compositing" contract for `putImageData`. Implemented as a
+	 * `glBlitFramebuffer` from a throwaway texture holding `rgba` rather than through the ordinary
+	 * quad pipeline every other draw in this engine goes through -- the latter projects through
+	 * whichever view is active, and a raw pixel overwrite must not.
+	 *
+	 * Flushes any pending batched geometry first, so this lands at the right point in submission
+	 * order relative to whatever was drawn before it. `rect` is clamped to the active render
+	 * target's own bounds first; the corresponding part of `rgba` for any clamped-away region is
+	 * simply not read.
+	 *
+	 * @param rect Destination rectangle, in framebuffer pixels with `(0, 0)` at the top-left corner
+	 * of the active render target -- the same convention `readPixels`/`setScissor` take. A
+	 * non-positive width or height writes nothing, same as a rectangle entirely outside the target.
+	 * @param rgba Source pixel data: `rect.height` rows of `rect.width` RGBA pixels each, top row
+	 * first -- the same layout `readPixels` fills.
+	 */
+	void writePixels(const IntRect& rect, const uint8_t* rgba);
+
+	/**
+	 * @brief Starts (re)building an exact-shape clip mask in the active render target's stencil
+	 * buffer, in support of `Canvas::clip()` -- the first of three calls `Canvas::rebuildClipMask`
+	 * makes together, one `addClipMaskLayer` call per ancestor clip layer (root first), followed by
+	 * `endClipMaskBuild`.
+	 *
+	 * Flushes any pending batched geometry first, same as `setScissor`. Clears the active render
+	 * target's stencil buffer to `0` and disables color writes, so the `addClipMaskLayer` calls that
+	 * follow only affect the stencil buffer -- restored by the matching `endClipMaskBuild`.
+	 *
+	 * Needs a stencil attachment on the active render target to have any visible effect: the window
+	 * always has one (requested at creation), and so does every `RenderTexture` (see its class
+	 * documentation) -- a target created without one would need the same fix `RenderTexture` already
+	 * carries, or every `addClipMaskLayer` silently writes into a buffer that isn't there and every
+	 * draw after `endClipMaskBuild` tests against nothing.
+	 *
+	 * Not reset by `clear()`/`clear(RenderTexture&, ...)`: those disable the stencil *test* (so a
+	 * `clear()` at the top of a frame never leaves stale drawing invisible under a leftover test from
+	 * the previous frame -- see their documentation), but this call is what actually clears the
+	 * stencil *buffer*, and it runs again every time `Canvas::clip()`/`Canvas::restore()` changes
+	 * which clip chain is current -- typically once per frame per clipped shape, in the idiomatic
+	 * rebuild-the-path-every-frame style every example in this engine already draws in, so there is
+	 * no need for `clear()` to also pre-emptively wipe it.
+	 */
+	void beginClipMaskBuild();
+
+	/**
+	 * @brief Draws one ancestor clip layer's already-triangulated geometry into the stencil buffer
+	 * being rebuilt, intersecting it with every layer written before it.
+	 *
+	 * Draws through the ordinary `drawPrimitives` machinery (color output aside, since
+	 * `beginClipMaskBuild` disabled it) -- `BlendMode::NONE`, no custom shader, no texture, since a
+	 * mask-build pass has no visible color to blend or sample.
+	 *
+	 * @param transform Local-to-world transform this layer's geometry draws through -- the current
+	 * transform at the time its `Canvas::clip()` call was made.
+	 * @param vertices Triangle-list geometry covering exactly the region this layer clips to; an
+	 * empty span (`count == 0`) clips to nothing from this layer on, since it leaves the buffer at
+	 * `previousDepth` everywhere -- every deeper layer's own stencil test then fails everywhere too,
+	 * the same "nothing passes" a genuinely empty shape should produce.
+	 * @param count Number of vertices.
+	 * @param previousDepth Depth every earlier layer (the root layer's is `0`) left the buffer at,
+	 * over the region still inside every clip so far; this layer's coverage is intersected against
+	 * exactly that region (`GL_EQUAL` against it) and raised to `previousDepth + 1` there
+	 * (`GL_INCR`).
+	 */
+	void addClipMaskLayer(const Mat4& transform, const Vertex* vertices, std::size_t count,
+			int previousDepth);
+
+	/**
+	 * @brief Finishes (re)building the exact-shape clip mask: restores color output and switches to
+	 * testing the stencil buffer for ordinary drawing.
+	 *
+	 * @param depth Total number of layers just written; `0` disables the stencil test entirely (no
+	 * exact-shape clip active), the same fast path every draw already took before any `Canvas::clip()`
+	 * call. A positive `depth` makes every draw afterward -- through this `RenderWindow`, by any
+	 * `Canvas` or otherwise, the same "global GL state, not scoped to one `Canvas`" caveat
+	 * `setScissor` already carries -- pass only where the mask just built reads `depth` or higher.
+	 */
+	void endClipMaskBuild(int depth);
 
 	/**
 	 * @brief Clears the window and starts a new frame's batch.
@@ -497,15 +619,54 @@ public:
 	 * @param type How consecutive vertices assemble into points, lines or triangles.
 	 * @param customShader Shader to draw this primitive with instead of the shared default; an
 	 * empty or invalid pointer uses the default. See `RenderStates` for the uniform/attribute
-	 * contract a custom shader must follow -- as with `CircleShape`, texCoord is not meaningful
-	 * here and is always zero.
+	 * contract a custom shader must follow -- `texture` below is not sampled for a custom shader
+	 * (which reads `u_Texture` itself, set however the caller likes), only for the default one.
 	 * @param blendMode Blend mode to combine these vertices' colors with the framebuffer; defaults
 	 * to standard alpha blending. Primitives are never batched, so this only affects this one draw
 	 * call.
+	 * @param texture Texture the default shader samples each vertex's `texCoord` from, multiplied
+	 * with that vertex's color, the same contract `drawQuad`'s `texture` follows; an empty or
+	 * invalid pointer (the default) draws flat-colored, ignoring every vertex's `texCoord` --
+	 * `PrimitiveArray`'s and `ConvexShape`'s existing, untextured usage. `Canvas` is the one caller
+	 * that passes one, for a `CanvasPattern`-filled `fill()`/`stroke()`.
 	 */
 	void drawPrimitives(const Mat4& transform, const Vertex* vertices, std::size_t count,
 			PrimitiveType type, const std::shared_ptr<Shader>& customShader = nullptr,
-			const BlendMode& blendMode = BlendMode::ALPHA);
+			const BlendMode& blendMode = BlendMode::ALPHA,
+			const std::shared_ptr<Texture2D>& texture = nullptr);
+
+	/**
+	 * @brief Like the other `drawPrimitives` overload, but backed by a caller-owned `PrimitiveCache`
+	 * that persists across frames: the CPU transform pass and the GPU upload are skipped entirely
+	 * when neither `vertices` nor `transform` changed since the cache's last draw, leaving only the
+	 * cull test and the draw call itself.
+	 *
+	 * For large, mostly-static geometry (`PrimitiveArray` is the built-in example) redrawn every
+	 * frame with an unchanged view, this turns a per-frame cost proportional to vertex count into a
+	 * constant one. A caller whose vertices genuinely change every frame gets no benefit from this
+	 * overload -- the plain one above is exactly as cheap in that case, since neither pays for more
+	 * than one transform-and-upload per actual change.
+	 *
+	 * @param cache Persistent GPU-side cache the caller owns across frames (typically a
+	 * default-constructed member of the calling `Drawable`); lazily allocated and grown as needed.
+	 * @param verticesChanged Whether `vertices` differs from what was last uploaded into `cache`.
+	 * The caller must track this itself with a plain dirty flag set by its own mutators -- comparing
+	 * the vertex data by value would cost as much as just re-uploading it.
+	 * @param transform Local-to-world transform, typically from `Transformable::getTransform`.
+	 * @param vertices Vertex data, in local space.
+	 * @param count Number of vertices.
+	 * @param type How consecutive vertices assemble into shapes.
+	 * @param customShader Custom shader to draw with, bypassing the default one; an empty or invalid
+	 * pointer uses the default.
+	 * @param blendMode Blend mode to combine these vertices' colors with the framebuffer.
+	 * @param texture Texture the default shader samples each vertex's `texCoord` from, the same
+	 * contract as the other overload's `texture`.
+	 */
+	void drawPrimitives(PrimitiveCache& cache, bool verticesChanged, const Mat4& transform,
+			const Vertex* vertices, std::size_t count, PrimitiveType type,
+			const std::shared_ptr<Shader>& customShader = nullptr,
+			const BlendMode& blendMode = BlendMode::ALPHA,
+			const std::shared_ptr<Texture2D>& texture = nullptr);
 
 	/**
 	 * @brief Tells whether a shape could show through the active view, for a `Drawable` that would
@@ -881,6 +1042,41 @@ private:
 	void ensurePrimitiveCapacity(uint32_t vertexCount);
 
 	/**
+	 * @brief Grows a `PrimitiveCache`'s own vertex array/buffer to hold at least `vertexCount`
+	 * vertices, rebuilding them if the current capacity falls short.
+	 *
+	 * The per-cache counterpart to `ensurePrimitiveCapacity`, which grows the single scratch buffer
+	 * shared by every `drawPrimitives` call instead -- a cache needs its own buffer precisely so its
+	 * contents survive between draws rather than being overwritten by some other primitive drawn in
+	 * between.
+	 *
+	 * @param cache Cache whose buffer must be grown.
+	 * @param vertexCount Vertex count the buffer must be able to hold.
+	 */
+	void ensureCacheCapacity(PrimitiveCache& cache, uint32_t vertexCount);
+
+	/**
+	 * @brief Reclaims a scratch vertex buffer's capacity once it has stayed far larger than what it
+	 * has actually been asked to hold for a while.
+	 *
+	 * `std::vector::resize` never shrinks capacity on its own, so a single call with a large vertex
+	 * count (a `PrimitiveArray` built from GeoJSON-scale geometry, for instance) would otherwise
+	 * leave a scratch buffer at that peak size for the rest of the window's lifetime even once every
+	 * later call only needs a few hundred vertices. Gated on consecutive oversized calls rather than
+	 * firing the instant the buffer looks oversized, so one that is oversized for a single call and
+	 * needed again the next isn't thrashed between shrinking and regrowing. Used by both
+	 * `drawPrimitives` overloads, on `primitiveVerticesBase` and `cacheVerticesScratch`
+	 * respectively.
+	 *
+	 * @param scratch Buffer to consider shrinking; already resized to `neededCount` by the caller.
+	 * @param consecutiveOversizedFrames Running count of consecutive oversized calls for this
+	 * buffer, owned by the caller and reset to 0 whenever this shrinks or the buffer isn't oversized.
+	 * @param neededCount Vertex count the caller actually needed this call.
+	 */
+	static void shrinkScratchIfOversized(std::vector<Vertex2D>& scratch,
+			uint32_t& consecutiveOversizedFrames, std::size_t neededCount);
+
+	/**
 	 * @brief Binds the batch's shader -- the default one, or the custom one every quad in it was
 	 * submitted with -- applies the batch's blend mode, uploads the pending quad batch and issues its
 	 * draw call.
@@ -978,10 +1174,12 @@ private:
 	Vec2 cullBoundsMin;
 	Vec2 cullBoundsMax;
 
-	/* Height (in pixels/texels) of whichever target bindRenderTarget last bound -- what applyScissor
-	 * flips scissorRect's Y against, since that flip depends on whichever target is currently active.
-	 * Defaults to 0 for a window that failed to create; the constructor sets it to the real framebuffer
-	 * height on success, so a setScissor() before the first clear()/display() still flips correctly. */
+	/* Width/height (in pixels/texels) of whichever target bindRenderTarget last bound. Height is what
+	 * applyScissor flips scissorRect's Y against, since that flip depends on whichever target is
+	 * currently active; both are what readPixels/writePixels clamp their rectangle to. Default to 0
+	 * for a window that failed to create; the constructor sets them to the real framebuffer size on
+	 * success, so a setScissor() before the first clear()/display() still flips correctly. */
+	int activeRenderTargetWidth = 0;
 	int activeRenderTargetHeight = 0;
 
 	/* Rectangle passed to setScissor, in top-left-origin, Y-down pixels of the active render target;
@@ -1037,8 +1235,21 @@ private:
 	std::shared_ptr<VertexBuffer> primitiveVertexBuffer;
 	uint32_t primitiveVertexCapacity = 0;
 
-	/* Reused across drawPrimitives calls the same way quadVertexBufferBase/circleVertices are. */
+	/* Reused across drawPrimitives calls the same way quadVertexBufferBase/circleVertices are. Grown
+	 * by resize() as needed; resize() never shrinks capacity on its own, so a single call with a huge
+	 * count (large PrimitiveArray/GeoJSON-style geometry) would otherwise leave this at that peak size
+	 * for the window's whole lifetime -- consecutiveOversizedFrames tracks how long it has stayed far
+	 * bigger than what recent calls actually need, so shrinkScratchIfOversized can reclaim it. */
 	std::vector<Vertex2D> primitiveVerticesBase;
+	uint32_t primitiveVerticesOversizedFrames = 0;
+
+	/* Shared scratch for the PrimitiveCache overload of drawPrimitives, standing in for what used to
+	 * be a std::vector<uint8_t> owned by each PrimitiveCache: that copy only ever needed to survive
+	 * the span between building it and uploading it, so every cache paid for a permanent CPU-side
+	 * duplicate of its GPU data for no reason. One shared buffer here does the same job and is
+	 * reclaimed under the same policy as primitiveVerticesBase. */
+	std::vector<Vertex2D> cacheVerticesScratch;
+	uint32_t cacheVerticesOversizedFrames = 0;
 };
 
 } /* namespace gl2d */

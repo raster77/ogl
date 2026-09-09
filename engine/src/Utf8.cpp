@@ -4,6 +4,12 @@ namespace gl2d {
 
 std::u32string decodeUtf8(const std::string& utf8) {
 	std::u32string result;
+	decodeUtf8(utf8, result);
+	return result;
+}
+
+void decodeUtf8(const std::string& utf8, std::u32string& result) {
+	result.clear();
 	result.reserve(utf8.size());
 
 	std::size_t i = 0;
@@ -65,8 +71,6 @@ std::u32string decodeUtf8(const std::string& utf8) {
 		result.push_back(codepoint);
 		i += continuationCount + 1;
 	}
-
-	return result;
 }
 
 } /* namespace gl2d */
