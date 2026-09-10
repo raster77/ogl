@@ -1,6 +1,7 @@
 #include "gl2d/Path2D.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
 
@@ -18,6 +19,126 @@ namespace {
  */
 uint32_t bezierSegmentCount(float controlPolygonLength) {
 	return std::clamp(static_cast<uint32_t>(controlPolygonLength / 8.0f) + 1, 4u, 128u);
+}
+
+/**
+ * @brief Cumulative arc length at each of a subpath's points, starting at 0.
+ *
+ * @param points Subpath's points, in order; must hold at least 2.
+ * @param closed Whether to append the closing segment back to `points.front()` as one further
+ * entry, matching what `Canvas::stroke` draws for a closed subpath.
+ * @return `points.size() + (closed ? 1 : 0)` cumulative lengths, non-decreasing.
+ */
+std::vector<float> buildCumulativeLengths(const std::vector<Vec2>& points, bool closed) {
+	std::vector<float> lengths;
+	lengths.reserve(points.size() + (closed ? 1 : 0));
+	lengths.push_back(0.0f);
+	for (std::size_t i = 1; i < points.size(); ++i) {
+		lengths.push_back(lengths.back() + distance(points[i - 1], points[i]));
+	}
+	if (closed) {
+		lengths.push_back(lengths.back() + distance(points.back(), points.front()));
+	}
+
+	return lengths;
+}
+
+/**
+ * @brief One subpath segment, and where along it an arc-length position falls -- the shared lookup
+ * `Path2D::getPointAt`/`getTangentAt` both need.
+ */
+struct SubpathSample {
+	/** @brief Segment's start point. */
+	Vec2 start;
+
+	/** @brief Segment's end point -- `points.front()` again for a closed subpath's closing
+	 * segment. */
+	Vec2 end;
+
+	/** @brief Position within the segment, in `[0, 1]`. */
+	float localT;
+
+	/** @brief Segment's index, i.e. which entry of the cumulative lengths starts it. */
+	std::size_t segmentIndex;
+};
+
+/**
+ * @brief Finds the segment an arc-length position falls into, and how far along it.
+ *
+ * @param points Subpath's points, in order; must hold at least 2.
+ * @param lengths That subpath's cumulative lengths, as `buildCumulativeLengths` builds them.
+ * @param t Position along the whole subpath, clamped to `[0, 1]`.
+ * @return The segment and local position `t` lands in.
+ */
+SubpathSample sampleSubpathAt(const std::vector<Vec2>& points, const std::vector<float>& lengths,
+		float t) {
+	float totalLength = lengths.back();
+
+	if (totalLength <= 0.0f) {
+		return SubpathSample{ points.front(), points.front(), 0.0f, 0 };
+	}
+
+	/* Not std::clamp: it returns a NaN t unchanged (every comparison against a NaN is false), and a
+	 * NaN would travel all the way out as a NaN position -- a shape silently gone from the screen
+	 * rather than an error. Written so the NaN fails the first test and reads as 0, the start of
+	 * the subpath, which is what a caller whose own t went bad sees as "the animation didn't
+	 * start" instead of "the sprite vanished". */
+	float clampedT = (t > 0.0f) ? std::min(t, 1.0f) : 0.0f;
+	float targetLength = clampedT * totalLength;
+
+	/* The first cumulative length strictly greater than the target ends the segment the target
+	 * falls in. Searched rather than walked: a flattened path routinely holds hundreds of points,
+	 * and this runs once per frame per animated object. Both searches start past lengths[0] (always
+	 * 0), so the subtractions below can't underflow.
+	 *
+	 * Both also step over a run of *equal* cumulative lengths -- a stretch of zero-length segments
+	 * -- rather than landing inside it, but they must step over it the way that stays inside the
+	 * path: forward at the bottom end (t == 0 on a subpath whose first two points coincide, which a
+	 * moveTo onto a following arc's own start point produces), backward at the top, where every
+	 * remaining length ties with the total and upper_bound finds nothing. A full-circle arc sealed
+	 * by closePath() ends on such a tie: its closing segment is float noise too short to change the
+	 * running total, and taking its direction would swing the tangent 90 degrees at exactly t == 1.
+	 * A real closing segment (a rect's fourth side) doesn't tie, and is picked as the last one. */
+	std::vector<float>::const_iterator upper = std::upper_bound(lengths.begin() + 1, lengths.end(),
+			targetLength);
+	std::size_t index;
+	if (upper != lengths.end()) {
+		index = static_cast<std::size_t>(upper - lengths.begin()) - 1;
+	} else {
+		std::vector<float>::const_iterator lower = std::lower_bound(lengths.begin() + 1,
+				lengths.end(), totalLength);
+		index = static_cast<std::size_t>(lower - lengths.begin()) - 1;
+	}
+
+	Vec2 start = points[index];
+	Vec2 end = points[(index + 1) % points.size()];
+	float segmentLength = lengths[index + 1] - lengths[index];
+	float localT = (segmentLength > 0.0f) ? (targetLength - lengths[index]) / segmentLength : 0.0f;
+
+	return SubpathSample{ start, end, localT, index };
+}
+
+/**
+ * @brief Unit direction of one of a subpath's segments.
+ *
+ * Split out of `sampleSubpathAt` because the tangent needs the segment's *true* length, which the
+ * cumulative table can't give back: the difference of two accumulated sums loses too much on a long
+ * path to normalize by, and can even come out as zero for a segment shorter than the running
+ * total's last significant bit -- exactly the segments `sampleSubpathAt` steps over.
+ *
+ * @param points Subpath's points, in order; must hold at least 2.
+ * @param segmentIndex Segment to take the direction of, as `sampleSubpathAt` reports it; the
+ * closing segment of a closed subpath is the one indexing back to `points.front()`.
+ * @return The unit direction, or the zero vector if the segment's two points coincide -- which
+ * `sampleSubpathAt` only ever selects when *every* point of the subpath coincides, since a segment
+ * it can otherwise land on has a strictly positive length in the table.
+ */
+Vec2 segmentUnitDirection(const std::vector<Vec2>& points, std::size_t segmentIndex) {
+	const Vec2& start = points[segmentIndex];
+	const Vec2& end = points[(segmentIndex + 1) % points.size()];
+	float segmentLength = distance(start, end);
+
+	return (segmentLength > 0.0f) ? (end - start) * (1.0f / segmentLength) : Vec2();
 }
 
 } /* namespace */
@@ -95,15 +216,21 @@ std::vector<Vec2> buildCubicBezierPoints(const Vec2& p0, const Vec2& p1, const V
 }
 
 void Path2D::beginPath() {
+	cumulativeLengthsDirty = true;
+
 	subpaths.clear();
 }
 
 void Path2D::moveTo(float x, float y) {
+	cumulativeLengthsDirty = true;
+
 	subpaths.push_back(Subpath());
 	subpaths.back().points.emplace_back(x, y);
 }
 
 void Path2D::lineTo(float x, float y) {
+	cumulativeLengthsDirty = true;
+
 	if (subpaths.empty()) {
 		moveTo(x, y);
 		return;
@@ -114,6 +241,8 @@ void Path2D::lineTo(float x, float y) {
 
 void Path2D::arc(float x, float y, float radius, float startAngle, float endAngle,
 		bool counterclockwise) {
+	cumulativeLengthsDirty = true;
+
 	std::vector<Vec2> arcPoints = buildEllipseArcPoints(x, y, radius, radius, 0.0f, startAngle,
 			endAngle, counterclockwise);
 
@@ -125,6 +254,8 @@ void Path2D::arc(float x, float y, float radius, float startAngle, float endAngl
 
 void Path2D::ellipse(float x, float y, float radiusX, float radiusY, float rotation,
 		float startAngle, float endAngle, bool counterclockwise) {
+	cumulativeLengthsDirty = true;
+
 	std::vector<Vec2> arcPoints = buildEllipseArcPoints(x, y, radiusX, radiusY, rotation,
 			startAngle, endAngle, counterclockwise);
 
@@ -135,6 +266,8 @@ void Path2D::ellipse(float x, float y, float radiusX, float radiusY, float rotat
 }
 
 void Path2D::quadraticCurveTo(float controlX, float controlY, float x, float y) {
+	cumulativeLengthsDirty = true;
+
 	if (subpaths.empty()) {
 		moveTo(x, y);
 		return;
@@ -148,6 +281,8 @@ void Path2D::quadraticCurveTo(float controlX, float controlY, float x, float y) 
 
 void Path2D::bezierCurveTo(float control1X, float control1Y, float control2X, float control2Y,
 		float x, float y) {
+	cumulativeLengthsDirty = true;
+
 	if (subpaths.empty()) {
 		moveTo(x, y);
 		return;
@@ -160,6 +295,8 @@ void Path2D::bezierCurveTo(float control1X, float control1Y, float control2X, fl
 }
 
 void Path2D::rect(float x, float y, float width, float height) {
+	cumulativeLengthsDirty = true;
+
 	subpaths.push_back(Subpath());
 	Subpath& subpath = subpaths.back();
 	subpath.points.emplace_back(x, y);
@@ -172,6 +309,8 @@ void Path2D::rect(float x, float y, float width, float height) {
 }
 
 void Path2D::roundRect(float x, float y, float width, float height, float radius) {
+	cumulativeLengthsDirty = true;
+
 	float maxRadius = 0.5f * std::min(std::abs(width), std::abs(height));
 	float r = std::clamp(radius, 0.0f, maxRadius);
 
@@ -204,6 +343,8 @@ void Path2D::roundRect(float x, float y, float width, float height, float radius
 }
 
 void Path2D::closePath() {
+	cumulativeLengthsDirty = true;
+
 	if (subpaths.empty()) {
 		return;
 	}
@@ -224,6 +365,64 @@ void Path2D::startSubpathAfterClose() {
 
 const std::vector<Path2D::Subpath>& Path2D::getSubpaths() const {
 	return subpaths;
+}
+
+Vec2 Path2D::getPointAt(std::size_t subpathIndex, float t) const {
+	/* Asserted rather than clamped, like ConvexShape::getPoint and PrimitiveArray::operator[]: an
+	 * out-of-range subpath has no sensible point to return, and silently returning one would hide
+	 * the caller's bug. The assert only makes the precondition the Doxygen states fail loudly in a
+	 * debug build. */
+	assert(subpathIndex < subpaths.size());
+
+	const Subpath& subpath = subpaths[subpathIndex];
+	if (subpath.points.empty()) {
+		return Vec2();
+	}
+	if (subpath.points.size() == 1) {
+		return subpath.points.front();
+	}
+
+	ensureCumulativeLengths();
+
+	SubpathSample sample = sampleSubpathAt(subpath.points, cumulativeLengths[subpathIndex], t);
+	return sample.start + (sample.end - sample.start) * sample.localT;
+}
+
+Vec2 Path2D::getTangentAt(std::size_t subpathIndex, float t) const {
+	assert(subpathIndex < subpaths.size());
+
+	const Subpath& subpath = subpaths[subpathIndex];
+	if (subpath.points.size() < 2) {
+		return Vec2();
+	}
+
+	ensureCumulativeLengths();
+
+	SubpathSample sample = sampleSubpathAt(subpath.points, cumulativeLengths[subpathIndex], t);
+	return segmentUnitDirection(subpath.points, sample.segmentIndex);
+}
+
+void Path2D::ensureCumulativeLengths() const {
+	if (!cumulativeLengthsDirty) {
+		/* Catches a mutator added later that forgot to raise the flag: the table would otherwise be
+		 * read against subpaths it no longer describes, and indexed out of range for one appended
+		 * since. Debug-only, like the index asserts above -- the flag itself is the contract. */
+		assert(cumulativeLengths.size() == subpaths.size());
+
+		return;
+	}
+
+	cumulativeLengths.clear();
+	cumulativeLengths.reserve(subpaths.size());
+	for (const Subpath& subpath : subpaths) {
+		/* A subpath of fewer than 2 points has no segment to measure, and neither sampler reaches
+		 * the table for one -- both answer from the points alone. */
+		cumulativeLengths.push_back(subpath.points.size() >= 2
+				? buildCumulativeLengths(subpath.points, subpath.closed)
+				: std::vector<float>());
+	}
+
+	cumulativeLengthsDirty = false;
 }
 
 } /* namespace gl2d */

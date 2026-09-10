@@ -3,6 +3,7 @@
 
 #include "gl2d/Math.hpp"
 
+#include <cstddef>
 #include <vector>
 
 namespace gl2d {
@@ -180,6 +181,49 @@ public:
 	 */
 	const std::vector<Subpath>& getSubpaths() const;
 
+	/**
+	 * @brief Gets a point along one subpath, parameterized by arc length rather than by point index
+	 * -- so a constant `t` step moves a constant distance along the subpath, regardless of how
+	 * unevenly `bezierCurveTo`/`arc`/`lineTo` spaced out its flattened points. Meant for animating a
+	 * `Transformable` along a path built once (e.g. `shape.setPosition(path.getPointAt(0, t))`,
+	 * `t` itself driven by a `Tween<float>` from 0 to 1).
+	 *
+	 * A closed subpath (`Subpath::closed`) includes the implicit segment back to its first point in
+	 * the arc-length calculation, matching what `Canvas::stroke` actually draws for it, even though
+	 * that segment isn't a distinct entry in `Subpath::points`.
+	 *
+	 * Mind that `closePath()`/`rect()`/`roundRect()` each open a fresh subpath at the point the
+	 * closed one started from (`startSubpathAfterClose`, the same rule `Canvas`'s own path follows):
+	 * a path holding a single `rect()` has *two* subpaths, the second one a lone point that samples
+	 * to itself at every `t`. The shape to animate along is the one before it, not
+	 * `getSubpaths().size() - 1`.
+	 *
+	 * @param subpathIndex Which subpath to sample; must be less than `getSubpaths().size()`.
+	 * @param t Position along the subpath, clamped to `[0, 1]` (a NaN reads as `0`) -- `0` is the
+	 * subpath's first point, `1` its last (or, if closed, back at its first).
+	 * @return The interpolated point, in local space; the subpath's only point if it holds just one,
+	 * or the zero vector if it holds none.
+	 */
+	Vec2 getPointAt(std::size_t subpathIndex, float t) const;
+
+	/**
+	 * @brief Gets the unit tangent direction along one subpath at a given arc-length position, in
+	 * the style of `getPointAt`.
+	 *
+	 * A segment whose two points coincide -- which `moveTo` onto an `arc`'s own start point, or a
+	 * `roundRect` whose corner arcs meet with no straight edge between them, both produce -- has no
+	 * direction of its own, so the direction comes from the neighbouring segment that does carry
+	 * length, the same way `Canvas`'s stroking skips degenerate segments to keep every joint's
+	 * neighbours well defined. At a joint between two ordinary segments the direction is the one
+	 * *leaving* the joint, `t` increasing being the direction asked about.
+	 *
+	 * @param subpathIndex Which subpath to sample; must be less than `getSubpaths().size()`.
+	 * @param t Position along the subpath, clamped to `[0, 1]` (a NaN reads as `0`).
+	 * @return The unit tangent vector pointing in the direction of increasing `t`; the zero vector
+	 * if the subpath holds fewer than 2 points, or if every one of its points coincides.
+	 */
+	Vec2 getTangentAt(std::size_t subpathIndex, float t) const;
+
 private:
 	/**
 	 * @brief Opens a new subpath at the point the just-closed subpath started from -- see
@@ -187,7 +231,22 @@ private:
 	 */
 	void startSubpathAfterClose();
 
+	/**
+	 * @brief Rebuilds `cumulativeLengths` if a mutator has invalidated it since the last call, so
+	 * that `getPointAt`/`getTangentAt` only walk the points of a path that actually changed.
+	 */
+	void ensureCumulativeLengths() const;
+
 	std::vector<Subpath> subpaths;
+
+	/* Arc-length lookup table for getPointAt/getTangentAt, one entry per subpath (empty for a
+	 * subpath of fewer than 2 points, which neither samples), rebuilt lazily on the first sample
+	 * after a change rather than on every call: a path is typically built once and then sampled
+	 * every frame, once per animated object. Mutable for the same reason Transformable's transform
+	 * cache is -- the cache is an implementation detail, not part of the path's observable state.
+	 * Every mutator above sets the dirty flag; a new one must do the same. */
+	mutable std::vector<std::vector<float>> cumulativeLengths;
+	mutable bool cumulativeLengthsDirty = true;
 };
 
 /**
