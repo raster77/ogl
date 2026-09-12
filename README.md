@@ -36,6 +36,10 @@ after SFML's graphics module (`RenderWindow` / `Drawable` / `Transformable` / sh
   dependency), and `Tween<T>` + `Easing` (Penner curves) to drive animation by hand; `Transform`
   builds raw translate/rotate/scale for vertex data built outside the shape hierarchy.
 - **Dear ImGui integration** — `ImGuiLayer` bridges Dear ImGui's GLFW + OpenGL3 backends onto a `RenderWindow`, for debug/tooling UI (set panels, profiling, effect editors) that coexists with the gl2d pipeline. It is constructed *after* the window so its GLFW callbacks chain onto the ones `RenderWindow::create` installed, and declared after it so it is destroyed *before* it (the ImGui backends need a live GL context to shut down). Its header includes no ImGui header, so a target that never calls `ImGui::*` pays nothing to compile; `render()` calls `setRenderTarget()` before the ImGui draw-data pass, so the scene reaches the screen before the UI draws on top of it. ImGui has one global context, so only one `ImGuiLayer` may exist at a time. See `examples/imgui` (the bridge on its own) and `examples/imguiglow` (an ImGui panel editing a `GlowEffect` scene).
+- **Gamepad input** — `Gamepad` real-time button/axis queries built on GLFW's standardized
+  (SDL `gamecontrollerdb`) mapping, so `Button::A`/`Axis::LeftX` mean the same physical control
+  regardless of device, plus `Event::GamepadConnected`/`GamepadDisconnected` broadcast to every
+  open `RenderWindow`.
 - **Views/cameras**, **per-shape/per-primitive AABB culling**, custom shaders via
   `RenderStates`, real-time keyboard/mouse input alongside an SFML-3-style
   `pollEvent()` event queue.
@@ -94,6 +98,7 @@ build):
 | `walkers` | Genetic-algorithm walking creatures, with a live population/fitness overlay. |
 | `imgui` | `ImGuiLayer` bridging Dear ImGui onto a `RenderWindow`, driving a scene with an ImGui control panel. |
 | `imguiglow` | An ImGui panel editing a `GlowEffect` scene live. |
+| `gamepad` | `Gamepad` real-time state and `Event::GamepadConnected`/`GamepadDisconnected`: a button grid, two stick visualizers and two trigger bars, plus a "last input" readout that names whichever button or axis was just pressed/moved. |
 
 ## Tests
 

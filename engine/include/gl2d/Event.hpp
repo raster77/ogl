@@ -135,13 +135,26 @@ public:
 		Vec2 position;
 	};
 
+	/** @brief A gamepad was connected. Broadcast to every open `RenderWindow`'s queue, since GLFW
+	 * tracks joysticks/gamepads process-wide rather than per window -- see `Gamepad`. */
+	struct GamepadConnected {
+		/** @brief Slot the gamepad connected at; see `Gamepad`'s `id` parameter. */
+		unsigned int id;
+	};
+
+	/** @brief A gamepad was disconnected. Broadcast the same way as `GamepadConnected`. */
+	struct GamepadDisconnected {
+		/** @brief Slot the gamepad disconnected from; see `Gamepad`'s `id` parameter. */
+		unsigned int id;
+	};
+
 private:
 	/* Named ahead of the constructor below so its `requires`-clause can reference it: without the
 	 * constraint, an unrelated type (`Event e(42);`) compiled anyway and failed deep inside
 	 * std::variant's own overload resolution instead of at this call site. */
 	using Payload = std::variant<Closed, Resized, FocusGained, FocusLost, TextEntered, KeyPressed,
 			KeyReleased, MouseMoved, MouseEntered, MouseLeft, MouseButtonPressed,
-			MouseButtonReleased, MouseWheelScrolled>;
+			MouseButtonReleased, MouseWheelScrolled, GamepadConnected, GamepadDisconnected>;
 
 public:
 	/**

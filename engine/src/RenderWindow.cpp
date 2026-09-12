@@ -17,6 +17,7 @@ namespace gl2d {
 int RenderWindow::windowCount = 0;
 bool RenderWindow::glfwInitialized = false;
 const RenderWindow* RenderWindow::currentContextWindow = nullptr;
+std::vector<RenderWindow*> RenderWindow::liveWindows;
 
 WindowProps::WindowProps(const std::string& title, int width, int height, uint32_t maxQuads,
 		bool fullscreen) :
@@ -362,6 +363,30 @@ void RenderWindow::cursorEnterCallback(GLFWwindow* nativeWindow, int entered) {
 	}
 }
 
+void RenderWindow::joystickCallback(int jid, int event) {
+	if (jid < 0) {
+		return;
+	}
+
+	/* GLFW calls this for every joystick, but Gamepad only speaks the standardized mapping: an
+	 * unmapped device answers false to isConnected() and reads as all-buttons-released/all-axes-zero
+	 * forever. Announcing it would hand the caller an id the rest of the API denies exists. The
+	 * disconnect branch is filtered the same way -- the joystick object stays queryable for the
+	 * duration of this callback -- so connect/disconnect stay paired. */
+	if (glfwJoystickIsGamepad(jid) != GLFW_TRUE) {
+		return;
+	}
+
+	unsigned int id = static_cast<unsigned int>(jid);
+	for (RenderWindow* window : liveWindows) {
+		if (event == GLFW_CONNECTED) {
+			window->eventQueue.push(Event(Event::GamepadConnected{id}));
+		} else if (event == GLFW_DISCONNECTED) {
+			window->eventQueue.push(Event(Event::GamepadDisconnected{id}));
+		}
+	}
+}
+
 static void glfwErrorCallback(int errorCode, const char* description) {
 	std::cerr << "[GLFW] error " << errorCode << ": " << description << std::endl;
 }
@@ -556,6 +581,10 @@ bool RenderWindow::create(const WindowProps& props) {
 		}
 
 		glfwInitialized = true;
+
+		/* Process-wide, unlike every other callback registered below: see joystickCallback's
+		 * documentation for why it is set once here rather than once per window. */
+		glfwSetJoystickCallback(joystickCallback);
 	}
 
 	/* Resets any hints left set by calling code before this window's own, so creation is hermetic
@@ -611,6 +640,8 @@ bool RenderWindow::create(const WindowProps& props) {
 
 	setVSync(vSync);
 
+	liveWindows.push_back(this);
+
 	return true;
 }
 
@@ -626,6 +657,9 @@ void RenderWindow::shutdown() {
 		if (currentContextWindow == this) {
 			currentContextWindow = nullptr;
 		}
+
+		liveWindows.erase(std::remove(liveWindows.begin(), liveWindows.end(), this),
+				liveWindows.end());
 
 		--windowCount;
 		if (windowCount == 0) {
@@ -2076,6 +2110,10 @@ void RenderWindow::drawPrimitives(PrimitiveCache& cache, bool verticesChanged, c
 
 const char* RenderWindow::getDefaultVertexSource() {
 	return QUAD_VERTEX_SOURCE;
+}
+
+bool RenderWindow::isGlfwInitialized() {
+	return glfwInitialized;
 }
 
 } /* namespace gl2d */

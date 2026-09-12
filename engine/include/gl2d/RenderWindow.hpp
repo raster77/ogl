@@ -747,6 +747,20 @@ public:
 	 */
 	static const char* getDefaultVertexSource();
 
+	/**
+	 * @brief Tells whether GLFW is currently initialized, i.e. whether at least one `RenderWindow`
+	 * has been created successfully and not yet destroyed.
+	 *
+	 * Exists for the process-wide input queries that take no `RenderWindow&` (`Gamepad`): GLFW
+	 * rejects every call made before `glfwInit` with `GLFW_NOT_INITIALIZED`, and outside a window's
+	 * lifetime not even the error callback is installed to report it, so those queries test this
+	 * first and return their neutral value rather than failing invisibly. `Keyboard`/`Mouse` have no
+	 * use for it -- holding a `RenderWindow&` already proves GLFW is up.
+	 *
+	 * @return `true` if GLFW is initialized.
+	 */
+	static bool isGlfwInitialized();
+
 private:
 	/* ImGuiLayer drives ImGui's OpenGL3 backend, which creates and destroys GL objects of its own
 	 * (shader, VAO, font atlas). Contexts are not shared between windows (`glfwCreateWindow` is
@@ -935,6 +949,21 @@ private:
 	 * @param entered Non-zero if the cursor entered the window, zero if it left.
 	 */
 	static void cursorEnterCallback(GLFWwindow* nativeWindow, int entered);
+
+	/**
+	 * @brief GLFW callback enqueuing `Event::GamepadConnected`/`Event::GamepadDisconnected` into
+	 * every currently open `RenderWindow`'s queue.
+	 *
+	 * Unlike the other callbacks above, GLFW's joystick callback is process-wide rather than
+	 * per-window (there is no `glfwSetWindowUserPointer`-style association for it), so it is
+	 * registered once -- alongside `glfwSetErrorCallback` in `create()` -- rather than once per
+	 * window, and the event it raises is pushed into `liveWindows` rather than looked up from
+	 * `nativeWindow`'s user pointer as every other callback does.
+	 *
+	 * @param jid GLFW joystick id that connected or disconnected.
+	 * @param event `GLFW_CONNECTED` or `GLFW_DISCONNECTED`.
+	 */
+	static void joystickCallback(int jid, int event);
 
 	/**
 	 * @brief Builds the view covering a framebuffer of the given size, top-left at `(0, 0)`.
@@ -1211,6 +1240,12 @@ private:
 	static int windowCount;
 	static bool glfwInitialized;
 	static const RenderWindow* currentContextWindow;
+
+	/* Every currently open window, so joystickCallback (one process-wide GLFW callback, unlike the
+	 * rest which are per-window) can broadcast a gamepad connect/disconnect into each one's own
+	 * eventQueue -- see that callback's documentation. Appended to on a successful create(), erased
+	 * from in shutdown(), the same lifetime windowCount tracks. */
+	static std::vector<RenderWindow*> liveWindows;
 
 	std::shared_ptr<Shader> shader;
 	View currentView;

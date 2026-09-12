@@ -17,6 +17,7 @@
 #include "gl2d/Easing.hpp"
 #include "gl2d/Event.hpp"
 #include "gl2d/Font.hpp"
+#include "gl2d/Gamepad.hpp"
 #include "gl2d/GlowEffect.hpp"
 #include "gl2d/ImageData.hpp"
 #include "gl2d/ImGuiLayer.hpp"
