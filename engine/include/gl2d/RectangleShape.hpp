@@ -4,6 +4,7 @@
 #include "gl2d/Color.hpp"
 #include "gl2d/Drawable.hpp"
 #include "gl2d/Math.hpp"
+#include "gl2d/Rect.hpp"
 #include "gl2d/Transformable.hpp"
 
 namespace gl2d {
@@ -36,6 +37,17 @@ public:
 	 * @return The current width and height.
 	 */
 	const Vec2& getSize() const;
+
+	/**
+	 * @brief Gets the rectangle's bounding box in world space, for hit-testing/collision.
+	 *
+	 * `Transformable::getTransform()` applied to the local `(0, 0)`-`getSize()` bounding box
+	 * documented above, widened by the outline thickness on every side when it is positive (a
+	 * negative thickness grows inward and leaves the box unchanged).
+	 *
+	 * @return The rectangle's world-space bounding box.
+	 */
+	FloatRect getGlobalBounds() const;
 
 	/**
 	 * @brief Sets the fill color.

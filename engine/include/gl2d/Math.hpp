@@ -420,6 +420,40 @@ constexpr Vec3 transformPoint2D(const Mat4& transform, float x, float y) {
 }
 
 /**
+ * @brief Transforms a local-space axis-aligned box and reduces its four transformed corners back to
+ * an axis-aligned box.
+ *
+ * Conservative under rotation: the result can be larger than the shape actually occupies once
+ * rotated, the same trade-off `RenderWindow`'s own view-culling test makes for the same reason (see
+ * `RenderWindow::isVisible`). Shared by every built-in shape's `getGlobalBounds()` so they can't
+ * drift apart on how a rotated bounding box is computed.
+ *
+ * @param transform Local-to-world transform.
+ * @param localMin Local-space minimum corner of the box.
+ * @param localMax Local-space maximum corner of the box.
+ * @param outMin Receives the transformed box's minimum corner.
+ * @param outMax Receives the transformed box's maximum corner.
+ */
+constexpr void transformAabb(const Mat4& transform, const Vec2& localMin, const Vec2& localMax,
+		Vec2& outMin, Vec2& outMax) {
+	Vec3 corners[4] = {
+		transformPoint2D(transform, localMin.x, localMin.y),
+		transformPoint2D(transform, localMax.x, localMin.y),
+		transformPoint2D(transform, localMax.x, localMax.y),
+		transformPoint2D(transform, localMin.x, localMax.y),
+	};
+
+	outMin = Vec2(corners[0].x, corners[0].y);
+	outMax = outMin;
+	for (int i = 1; i < 4; ++i) {
+		outMin.x = (corners[i].x < outMin.x) ? corners[i].x : outMin.x;
+		outMin.y = (corners[i].y < outMin.y) ? corners[i].y : outMin.y;
+		outMax.x = (corners[i].x > outMax.x) ? corners[i].x : outMax.x;
+		outMax.y = (corners[i].y > outMax.y) ? corners[i].y : outMax.y;
+	}
+}
+
+/**
  * @brief Straight-line distance between two points.
  *
  * Not `constexpr` like the rest of this file: `std::sqrt` isn't, for the same reason

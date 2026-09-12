@@ -91,6 +91,13 @@ const Vec2& NinePatchSprite::getSize() const {
 	return size;
 }
 
+FloatRect NinePatchSprite::getGlobalBounds() const {
+	Vec2 boundsMin, boundsMax;
+	transformAabb(getTransform(), Vec2(0.0f, 0.0f), size, boundsMin, boundsMax);
+
+	return FloatRect(boundsMin.x, boundsMin.y, boundsMax.x - boundsMin.x, boundsMax.y - boundsMin.y);
+}
+
 void NinePatchSprite::setColor(const Color& newColor) {
 	color = newColor;
 }

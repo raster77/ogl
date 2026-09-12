@@ -70,6 +70,16 @@ public:
 	const IntRect& getTextureRect() const;
 
 	/**
+	 * @brief Gets the sprite's bounding box in world space, for hit-testing/collision.
+	 *
+	 * `Transformable::getTransform()` applied to the local `(0, 0)`-sized box `getTextureRect()`
+	 * describes (its width/height, made positive -- see `setTextureRect`).
+	 *
+	 * @return The sprite's world-space bounding box.
+	 */
+	FloatRect getGlobalBounds() const;
+
+	/**
 	 * @brief Sets the tint color, multiplied with the texture's own colors.
 	 *
 	 * @param newColor New tint color.

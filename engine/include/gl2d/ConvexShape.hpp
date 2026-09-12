@@ -4,6 +4,7 @@
 #include "gl2d/Color.hpp"
 #include "gl2d/Drawable.hpp"
 #include "gl2d/Math.hpp"
+#include "gl2d/Rect.hpp"
 #include "gl2d/Transformable.hpp"
 #include "gl2d/Vertex.hpp"
 
@@ -67,6 +68,17 @@ public:
 	 * @return The point's local position.
 	 */
 	const Vec2& getPoint(std::size_t index) const;
+
+	/**
+	 * @brief Gets the polygon's bounding box in world space, for hit-testing/collision.
+	 *
+	 * `Transformable::getTransform()` applied to the local box covering both the fill and the
+	 * outline (whichever reaches furthest -- the same box `draw()` culls against). Fewer than 3
+	 * points draws nothing, and returns an empty rect at the origin the same way.
+	 *
+	 * @return The polygon's world-space bounding box.
+	 */
+	FloatRect getGlobalBounds() const;
 
 	/**
 	 * @brief Sets the fill color.

@@ -17,6 +17,17 @@ const Vec2& RectangleShape::getSize() const {
 	return size;
 }
 
+FloatRect RectangleShape::getGlobalBounds() const {
+	/* The outline grows outlineThickness past every side, the same offset draw() applies; a negative
+	 * thickness grows inward and stays inside the fill, so only a positive one widens the box. */
+	float grow = outlineThickness > 0.0f ? outlineThickness : 0.0f;
+
+	Vec2 boundsMin, boundsMax;
+	transformAabb(getTransform(), Vec2(-grow, -grow), size + Vec2(grow, grow), boundsMin, boundsMax);
+
+	return FloatRect(boundsMin.x, boundsMin.y, boundsMax.x - boundsMin.x, boundsMax.y - boundsMin.y);
+}
+
 void RectangleShape::setColor(const Color& newColor) {
 	color = newColor;
 }

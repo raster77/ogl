@@ -41,6 +41,15 @@ const IntRect& Sprite::getTextureRect() const {
 	return textureRect;
 }
 
+FloatRect Sprite::getGlobalBounds() const {
+	Vec2 size(static_cast<float>(std::abs(textureRect.width)), static_cast<float>(std::abs(textureRect.height)));
+
+	Vec2 boundsMin, boundsMax;
+	transformAabb(getTransform(), Vec2(0.0f, 0.0f), size, boundsMin, boundsMax);
+
+	return FloatRect(boundsMin.x, boundsMin.y, boundsMax.x - boundsMin.x, boundsMax.y - boundsMin.y);
+}
+
 void Sprite::setColor(const Color& newColor) {
 	color = newColor;
 }

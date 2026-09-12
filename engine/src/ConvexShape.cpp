@@ -141,6 +141,19 @@ const Vec2& ConvexShape::getPoint(std::size_t index) const {
 	return points[index];
 }
 
+FloatRect ConvexShape::getGlobalBounds() const {
+	if (points.size() < 3) {
+		return FloatRect();
+	}
+
+	updateVerticesIfDirty();
+
+	Vec2 boundsMin, boundsMax;
+	transformAabb(getTransform(), cachedBoundsMin, cachedBoundsMax, boundsMin, boundsMax);
+
+	return FloatRect(boundsMin.x, boundsMin.y, boundsMax.x - boundsMin.x, boundsMax.y - boundsMin.y);
+}
+
 void ConvexShape::setColor(const Color& newColor) {
 	color = newColor;
 	verticesDirty = true;
