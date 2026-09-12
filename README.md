@@ -99,6 +99,7 @@ build):
 | `imgui` | `ImGuiLayer` bridging Dear ImGui onto a `RenderWindow`, driving a scene with an ImGui control panel. |
 | `imguiglow` | An ImGui panel editing a `GlowEffect` scene live. |
 | `gamepad` | `Gamepad` real-time state and `Event::GamepadConnected`/`GamepadDisconnected`: a button grid, two stick visualizers and two trigger bars, plus a "last input" readout that names whichever button or axis was just pressed/moved. |
+| `audio` | `engine-audio` exercised side by side with `engine`: four formats decoded through `SoundBuffer`/`Sound` (WAV/OGG/MP3/FLAC) replayed on click, and a longer track streamed through `Music` with play/pause/stop/loop and a progress bar. |
 
 ## Tests
 
