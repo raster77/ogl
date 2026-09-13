@@ -1,10 +1,12 @@
 #include "gl2d/Transformable.hpp"
 
+#include <iostream>
+
 namespace gl2d {
 
 Transformable::Transformable() :
 		position(0.0f, 0.0f), rotation(0.0f), scaleFactors(1.0f, 1.0f), origin(0.0f, 0.0f),
-		transformDirty(true) {
+		parent(nullptr), transformDirty(true) {
 }
 
 void Transformable::setPosition(const Vec2& newPosition) {
@@ -70,6 +72,28 @@ const Mat4& Transformable::getTransform() const {
 	}
 
 	return cachedTransform;
+}
+
+void Transformable::setParent(const Transformable* newParent) {
+	/* getGlobalTransform recurses up the chain, so a cycle would overflow the stack on the next draw
+	 * or getGlobalBounds. Walking up from newParent is cheap for the shallow chains this is meant for. */
+	for (const Transformable* ancestor = newParent; ancestor != nullptr; ancestor = ancestor->parent) {
+		if (ancestor == this) {
+			std::cerr << "gl2d::Transformable::setParent: refusing a parent that would create a cycle"
+					<< std::endl;
+			return;
+		}
+	}
+
+	parent = newParent;
+}
+
+const Transformable* Transformable::getParent() const {
+	return parent;
+}
+
+Mat4 Transformable::getGlobalTransform() const {
+	return parent ? parent->getGlobalTransform() * getTransform() : getTransform();
 }
 
 } /* namespace gl2d */

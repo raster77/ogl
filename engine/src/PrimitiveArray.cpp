@@ -58,7 +58,7 @@ const Vertex& PrimitiveArray::operator[](std::size_t index) const {
 }
 
 void PrimitiveArray::draw(RenderWindow& target, const RenderStates& states) const {
-	target.drawPrimitives(gpuCache, geometryDirty, getTransform(), vertices.data(), vertices.size(),
+	target.drawPrimitives(gpuCache, geometryDirty, getGlobalTransform(), vertices.data(), vertices.size(),
 			type, states.shader, states.blendMode);
 	geometryDirty = false;
 }

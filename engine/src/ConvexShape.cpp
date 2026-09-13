@@ -149,7 +149,7 @@ FloatRect ConvexShape::getGlobalBounds() const {
 	updateVerticesIfDirty();
 
 	Vec2 boundsMin, boundsMax;
-	transformAabb(getTransform(), cachedBoundsMin, cachedBoundsMax, boundsMin, boundsMax);
+	transformAabb(getGlobalTransform(), cachedBoundsMin, cachedBoundsMax, boundsMin, boundsMax);
 
 	return FloatRect(boundsMin.x, boundsMin.y, boundsMax.x - boundsMin.x, boundsMax.y - boundsMin.y);
 }
@@ -218,17 +218,19 @@ void ConvexShape::draw(RenderWindow& target, const RenderStates& states) const {
 	 * behind the same dirty flag as the vertices themselves. Skipped for a custom shader, matching
 	 * what drawQuad/drawCircle/drawPrimitives do -- a user vertex stage may move the geometry
 	 * somewhere these bounds don't describe. */
+	Mat4 transform = getGlobalTransform();
+
 	bool hasCustomShader = states.shader && states.shader->isValid();
-	if (!hasCustomShader && !target.isVisible(getTransform(), cachedBoundsMin, cachedBoundsMax)) {
+	if (!hasCustomShader && !target.isVisible(transform, cachedBoundsMin, cachedBoundsMax)) {
 		return;
 	}
 
 	if (outlineThickness != 0.0f) {
-		target.drawPrimitives(getTransform(), cachedOutlineVertices.data(), cachedOutlineVertices.size(),
+		target.drawPrimitives(transform, cachedOutlineVertices.data(), cachedOutlineVertices.size(),
 				PrimitiveType::TriangleStrip, states.shader, states.blendMode);
 	}
 
-	target.drawPrimitives(getTransform(), cachedFillVertices.data(), cachedFillVertices.size(),
+	target.drawPrimitives(transform, cachedFillVertices.data(), cachedFillVertices.size(),
 			PrimitiveType::TriangleFan, states.shader, states.blendMode);
 }
 

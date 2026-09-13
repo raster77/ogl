@@ -93,7 +93,7 @@ const Vec2& NinePatchSprite::getSize() const {
 
 FloatRect NinePatchSprite::getGlobalBounds() const {
 	Vec2 boundsMin, boundsMax;
-	transformAabb(getTransform(), Vec2(0.0f, 0.0f), size, boundsMin, boundsMax);
+	transformAabb(getGlobalTransform(), Vec2(0.0f, 0.0f), size, boundsMin, boundsMax);
 
 	return FloatRect(boundsMin.x, boundsMin.y, boundsMax.x - boundsMin.x, boundsMax.y - boundsMin.y);
 }
@@ -153,6 +153,8 @@ void NinePatchSprite::draw(RenderWindow& target, const RenderStates& states) con
 	float textureWidth = static_cast<float>(texture->getWidth());
 	float textureHeight = static_cast<float>(texture->getHeight());
 
+	Mat4 transform = getGlobalTransform();
+
 	for (int row = 0; row < 3; ++row) {
 		if (destHeight[row] <= 0.0f || srcHeight[row] <= 0.0f) {
 			continue;
@@ -163,7 +165,7 @@ void NinePatchSprite::draw(RenderWindow& target, const RenderStates& states) con
 			}
 
 			Vec2 cellSize(destWidth[col], destHeight[row]);
-			Mat4 cellTransform = Mat4::translatedBy(getTransform(), Vec2(destX[col], destY[row]));
+			Mat4 cellTransform = Mat4::translatedBy(transform, Vec2(destX[col], destY[row]));
 
 			Vec2 texCoordMin((static_cast<float>(textureRect.left) + srcX[col]) / textureWidth,
 					(static_cast<float>(textureRect.top) + srcY[row]) / textureHeight);

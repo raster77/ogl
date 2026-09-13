@@ -122,7 +122,7 @@ void SdfText::draw(RenderWindow& target, const RenderStates& states) const {
 	float scale = characterSize / SdfFont::BAKED_PIXEL_HEIGHT;
 	Vec2 pen(0.0f, font->getAscent() * scale);
 
-	const Mat4& transform = getTransform();
+	Mat4 transform = getGlobalTransform();
 
 	for (char32_t codepoint : string) {
 		if (codepoint == U'\n') {

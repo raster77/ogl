@@ -23,7 +23,7 @@ FloatRect RectangleShape::getGlobalBounds() const {
 	float grow = outlineThickness > 0.0f ? outlineThickness : 0.0f;
 
 	Vec2 boundsMin, boundsMax;
-	transformAabb(getTransform(), Vec2(-grow, -grow), size + Vec2(grow, grow), boundsMin, boundsMax);
+	transformAabb(getGlobalTransform(), Vec2(-grow, -grow), size + Vec2(grow, grow), boundsMin, boundsMax);
 
 	return FloatRect(boundsMin.x, boundsMin.y, boundsMax.x - boundsMin.x, boundsMax.y - boundsMin.y);
 }
@@ -53,18 +53,20 @@ float RectangleShape::getOutlineThickness() const {
 }
 
 void RectangleShape::draw(RenderWindow& target, const RenderStates& states) const {
+	Mat4 transform = getGlobalTransform();
+
 	if (outlineThickness != 0.0f) {
 		/* The outline is a second, larger quad drawn behind the fill: its local corners sit
 		 * outlineThickness further out on every side, offset before the shared transform applies so
 		 * the offset itself gets scaled/rotated along with the rest of the shape. */
 		Mat4 outlineTransform =
-				getTransform() * Mat4::translate(Vec3(-outlineThickness, -outlineThickness, 0.0f));
+				transform * Mat4::translate(Vec3(-outlineThickness, -outlineThickness, 0.0f));
 		Vec2 outlineSize = size + Vec2(outlineThickness, outlineThickness) * 2.0f;
 		target.drawQuad(outlineTransform, outlineSize, outlineColor, nullptr, states.shader,
 				states.blendMode);
 	}
 
-	target.drawQuad(getTransform(), size, color, nullptr, states.shader, states.blendMode);
+	target.drawQuad(transform, size, color, nullptr, states.shader, states.blendMode);
 }
 
 } /* namespace gl2d */

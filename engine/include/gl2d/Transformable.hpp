@@ -111,11 +111,49 @@ public:
 	 */
 	const Mat4& getTransform() const;
 
+	/**
+	 * @brief Sets this object's parent, whose transform is prepended to this object's own when
+	 * `getGlobalTransform` composes them.
+	 *
+	 * Non-owning, in keeping with `gl2d` having no scene graph: the caller still owns both objects and
+	 * their render loop, this only records which one's transform the other builds on. The parent must
+	 * outlive this object, or be cleared with `setParent(nullptr)` first -- nothing here checks for a
+	 * dangling pointer. Passing `nullptr` (the default) detaches from any current parent.
+	 *
+	 * A parent that would create a cycle -- this object itself, or any object that already has this
+	 * one among its ancestors -- is refused: the call logs to `std::cerr` and leaves the current parent
+	 * unchanged, since `getGlobalTransform` would otherwise recurse until the stack overflows.
+	 *
+	 * @param newParent New parent, or `nullptr` for none.
+	 */
+	void setParent(const Transformable* newParent);
+
+	/**
+	 * @brief Gets this object's parent.
+	 *
+	 * @return The current parent, or `nullptr` if none.
+	 */
+	const Transformable* getParent() const;
+
+	/**
+	 * @brief Builds the combined local-to-world transform matrix, composing this object's own
+	 * transform with every ancestor's, root first.
+	 *
+	 * Unlike `getTransform`, this is not cached: a parent's transform can change without this object
+	 * knowing, so it walks the parent chain on every call instead. Equivalent to `getTransform()` when
+	 * there is no parent. Shapes draw and report `getGlobalBounds()` through this rather than
+	 * `getTransform()`, so setting a parent affects both without further wiring.
+	 *
+	 * @return A matrix equivalent to `(parent ? parent->getGlobalTransform() : identity) * getTransform()`.
+	 */
+	Mat4 getGlobalTransform() const;
+
 private:
 	Vec2 position;
 	float rotation;
 	Vec2 scaleFactors;
 	Vec2 origin;
+	const Transformable* parent;
 
 	/* Mutable so that getTransform stays const: the cache is an implementation detail, not part of
 	 * the object's observable state. */

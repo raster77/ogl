@@ -41,7 +41,7 @@ public:
 	/**
 	 * @brief Gets the rectangle's bounding box in world space, for hit-testing/collision.
 	 *
-	 * `Transformable::getTransform()` applied to the local `(0, 0)`-`getSize()` bounding box
+	 * `Transformable::getGlobalTransform()` applied to the local `(0, 0)`-`getSize()` bounding box
 	 * documented above, widened by the outline thickness on every side when it is positive (a
 	 * negative thickness grows inward and leaves the box unchanged).
 	 *

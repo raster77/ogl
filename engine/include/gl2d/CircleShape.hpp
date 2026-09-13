@@ -46,7 +46,7 @@ public:
 	/**
 	 * @brief Gets the circle's bounding box in world space, for hit-testing/collision.
 	 *
-	 * `Transformable::getTransform()` applied to the local `(0, 0)`-`(2 * getRadius(), 2 * getRadius())`
+	 * `Transformable::getGlobalTransform()` applied to the local `(0, 0)`-`(2 * getRadius(), 2 * getRadius())`
 	 * bounding box documented above, widened by the outline thickness on every side when it is
 	 * positive (a negative thickness grows inward and leaves the box unchanged). Conservative under rotation around an off-center origin: see `transformAabb` in `Math.hpp`.
 	 *

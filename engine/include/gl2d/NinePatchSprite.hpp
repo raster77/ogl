@@ -155,7 +155,7 @@ public:
 	/**
 	 * @brief Gets the panel's bounding box in world space, for hit-testing/collision.
 	 *
-	 * `Transformable::getTransform()` applied to the local `(0, 0)`-`getSize()` bounding box
+	 * `Transformable::getGlobalTransform()` applied to the local `(0, 0)`-`getSize()` bounding box
 	 * documented above.
 	 *
 	 * @return The panel's world-space bounding box.

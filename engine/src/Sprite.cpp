@@ -45,7 +45,7 @@ FloatRect Sprite::getGlobalBounds() const {
 	Vec2 size(static_cast<float>(std::abs(textureRect.width)), static_cast<float>(std::abs(textureRect.height)));
 
 	Vec2 boundsMin, boundsMax;
-	transformAabb(getTransform(), Vec2(0.0f, 0.0f), size, boundsMin, boundsMax);
+	transformAabb(getGlobalTransform(), Vec2(0.0f, 0.0f), size, boundsMin, boundsMax);
 
 	return FloatRect(boundsMin.x, boundsMin.y, boundsMax.x - boundsMin.x, boundsMax.y - boundsMin.y);
 }
@@ -72,8 +72,8 @@ void Sprite::draw(RenderWindow& target, const RenderStates& states) const {
 				static_cast<float>(textureRect.top + textureRect.height) / textureHeight);
 	}
 
-	target.drawQuad(getTransform(), size, color, texture, states.shader, states.blendMode, texCoordMin,
-			texCoordMax);
+	target.drawQuad(getGlobalTransform(), size, color, texture, states.shader, states.blendMode,
+			texCoordMin, texCoordMax);
 }
 
 } /* namespace gl2d */

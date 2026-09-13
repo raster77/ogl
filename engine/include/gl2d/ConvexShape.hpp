@@ -72,7 +72,7 @@ public:
 	/**
 	 * @brief Gets the polygon's bounding box in world space, for hit-testing/collision.
 	 *
-	 * `Transformable::getTransform()` applied to the local box covering both the fill and the
+	 * `Transformable::getGlobalTransform()` applied to the local box covering both the fill and the
 	 * outline (whichever reaches furthest -- the same box `draw()` culls against). Fewer than 3
 	 * points draws nothing, and returns an empty rect at the origin the same way.
 	 *

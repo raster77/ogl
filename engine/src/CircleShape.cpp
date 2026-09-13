@@ -26,8 +26,8 @@ FloatRect CircleShape::getGlobalBounds() const {
 	float grow = outlineThickness > 0.0f ? outlineThickness : 0.0f;
 
 	Vec2 boundsMin, boundsMax;
-	transformAabb(getTransform(), Vec2(-grow, -grow), Vec2(radius * 2.0f + grow, radius * 2.0f + grow),
-			boundsMin, boundsMax);
+	transformAabb(getGlobalTransform(), Vec2(-grow, -grow),
+			Vec2(radius * 2.0f + grow, radius * 2.0f + grow), boundsMin, boundsMax);
 
 	return FloatRect(boundsMin.x, boundsMin.y, boundsMax.x - boundsMin.x, boundsMax.y - boundsMin.y);
 }
@@ -67,17 +67,19 @@ float CircleShape::getOutlineThickness() const {
 }
 
 void CircleShape::draw(RenderWindow& target, const RenderStates& states) const {
+	Mat4 transform = getGlobalTransform();
+
 	if (outlineThickness != 0.0f) {
 		/* A second, larger circle drawn behind the fill, sharing its center: drawCircle derives its
 		 * local center from the radius it's given (radius, radius), so the local offset below shifts
 		 * that derived center back by outlineThickness on each axis to line it up with the fill's. */
 		Mat4 outlineTransform =
-				getTransform() * Mat4::translate(Vec3(-outlineThickness, -outlineThickness, 0.0f));
+				transform * Mat4::translate(Vec3(-outlineThickness, -outlineThickness, 0.0f));
 		target.drawCircle(outlineTransform, radius + outlineThickness, pointCount, outlineColor,
 				states.shader, states.blendMode);
 	}
 
-	target.drawCircle(getTransform(), radius, pointCount, color, states.shader, states.blendMode);
+	target.drawCircle(transform, radius, pointCount, color, states.shader, states.blendMode);
 }
 
 } /* namespace gl2d */
