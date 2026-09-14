@@ -1,7 +1,11 @@
 #ifndef AUDIOENGINE_HPP_
 #define AUDIOENGINE_HPP_
 
+#include <string>
+#include <vector>
+
 struct ma_engine;
+struct ma_context;
 struct ma_resource_manager;
 
 namespace gl2d {
@@ -23,12 +27,18 @@ namespace gl2d {
 class AudioEngine {
 public:
 	/**
-	 * @brief Opens the default playback device and its decoding resources.
+	 * @brief Opens a playback device and its decoding resources.
 	 *
-	 * Device/backend errors are logged to `std::cerr` and leave the engine invalid; callers are
+	 * @param deviceName Name of the playback device to open, as returned by
+	 * `getAvailableDevices()`. Empty (the default) opens the system's default playback device.
+	 *
+	 * A device that cannot be used -- a name that matches no currently available device, or a device
+	 * that is found but fails to open (busy, held exclusively, unplugged since it was listed) -- falls
+	 * back to the default device rather than failing outright, and is logged to `std::cerr`. Only
+	 * when the default device cannot be opened either is the engine left invalid. Callers are
 	 * expected to check `isValid` before constructing any `Sound`/`Music` against it.
 	 */
-	AudioEngine();
+	explicit AudioEngine(const std::string& deviceName = std::string());
 
 	/**
 	 * @brief Shuts down the engine and its decoding resources.
@@ -39,11 +49,34 @@ public:
 	AudioEngine& operator=(const AudioEngine&) = delete;
 
 	/**
+	 * @brief Lists the names of the playback devices currently available on the system.
+	 *
+	 * Safe to call before constructing any `AudioEngine` -- enumeration needs no playback device of
+	 * its own, only miniaudio's device backend. Pass one of the returned names to the constructor to
+	 * open that device.
+	 *
+	 * Names are unique: a device whose name an earlier one already carries (two identical headsets,
+	 * say) is listed with ` (2)`, ` (3)`... appended, so every entry opens the device it stands for.
+	 *
+	 * @return The available playback device names, in the order the backend reports them; empty if
+	 * none could be enumerated.
+	 */
+	static std::vector<std::string> getAvailableDevices();
+
+	/**
 	 * @brief Tells whether the playback device and decoding resources initialized successfully.
 	 *
 	 * @return `true` if this engine can be used to construct `Sound`/`Music`, `false` otherwise.
 	 */
 	bool isValid() const;
+
+	/**
+	 * @brief Gets the name of the playback device this engine is currently using.
+	 *
+	 * @return The active playback device's name, spelled as `getAvailableDevices()` lists it, or an
+	 * empty string if the engine is invalid.
+	 */
+	std::string getDevice() const;
 
 	/**
 	 * @brief Sets the master volume applied to every sound played through this engine.
@@ -65,7 +98,11 @@ private:
 	/** @brief Native handle `SoundSource`'s derived classes build their `ma_sound` from. */
 	ma_engine* nativeEngine() const;
 
+	/** @brief Releases whatever the constructor managed to initialize, in dependency order. */
+	void shutdown();
+
 	ma_engine* engine = nullptr;
+	ma_context* context = nullptr;
 	ma_resource_manager* resourceManager = nullptr;
 	bool valid = false;
 };
