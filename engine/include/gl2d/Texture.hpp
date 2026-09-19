@@ -99,6 +99,26 @@ public:
 	void setData(const void* data, uint32_t size);
 
 	/**
+	 * @brief Replaces a sub-rectangle of this texture's pixel data.
+	 *
+	 * Unlike `setData`, which always re-uploads the whole texture, this touches only the given
+	 * rectangle -- what `TextureAtlas` builds on to place each newly packed image with one small
+	 * upload instead of re-uploading every texel already placed.
+	 *
+	 * On a mipmapped texture, the mip chain is regenerated from the texture's new data, same as
+	 * `setData`.
+	 *
+	 * @param x Left edge of the sub-rectangle, in texels.
+	 * @param y Top edge of the sub-rectangle, in texels.
+	 * @param width Sub-rectangle width, in texels.
+	 * @param height Sub-rectangle height, in texels.
+	 * @param data Pixel data matching this texture's format, tightly packed, `width * height` texels.
+	 * @param size Data size, in bytes; must be exactly `width * height * bytes-per-texel` -- one byte
+	 * per texel for `Format::Alpha`, four for `Format::RGBA`.
+	 */
+	void setSubData(uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void* data, uint32_t size);
+
+	/**
 	 * @brief Gets this texture's width.
 	 *
 	 * @return Width, in texels.

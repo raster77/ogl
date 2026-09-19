@@ -215,6 +215,49 @@ void Texture2D::setData(const void* data, uint32_t size) {
 	}
 }
 
+void Texture2D::setSubData(uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void* data,
+		uint32_t size) {
+	if (rendererId == 0 || !data) {
+		std::cerr << "[gl2d] setSubData called with no data, or on a texture that failed to load"
+				<< std::endl;
+		return;
+	}
+
+	/* Same reasoning as setData's own bounds check: a rectangle reaching past this texture's edges,
+	 * or a buffer smaller than width * height texels, would otherwise be read past its end. */
+	if (static_cast<uint64_t>(x) + width > this->width || static_cast<uint64_t>(y) + height > this->height) {
+		std::cerr << "[gl2d] setSubData rectangle (" << x << ", " << y << ", " << width << "x" << height
+				<< ") is out of bounds for this " << this->width << "x" << this->height << " texture"
+				<< std::endl;
+		return;
+	}
+
+	std::size_t expectedSize = static_cast<std::size_t>(width) * height * bytesPerTexel(dataFormat);
+	if (static_cast<std::size_t>(size) != expectedSize) {
+		std::cerr << "[gl2d] setSubData expects " << expectedSize << " bytes for a " << width << "x"
+				<< height << " rectangle, got " << size << std::endl;
+		return;
+	}
+
+	glBindTexture(GL_TEXTURE_2D, rendererId);
+
+	/* Same tight-row packing as setData/the loading constructor, and restored the same way. */
+	int previousAlignment = 4;
+	glGetIntegerv(GL_UNPACK_ALIGNMENT, &previousAlignment);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+
+	glTexSubImage2D(GL_TEXTURE_2D, 0, static_cast<int>(x), static_cast<int>(y), static_cast<int>(width),
+			static_cast<int>(height), dataFormat, GL_UNSIGNED_BYTE, data);
+
+	glPixelStorei(GL_UNPACK_ALIGNMENT, previousAlignment);
+
+	/* Same reasoning as setData: a mipmapped texture's levels 1..N would otherwise keep stale data
+	 * for whatever this call just changed at level 0. */
+	if (mipmapped) {
+		glGenerateMipmap(GL_TEXTURE_2D);
+	}
+}
+
 uint32_t Texture2D::getWidth() const {
 	return width;
 }

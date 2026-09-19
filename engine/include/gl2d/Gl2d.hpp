@@ -44,6 +44,7 @@
 #include "gl2d/SpriteSheet.hpp"
 #include "gl2d/Text.hpp"
 #include "gl2d/Texture.hpp"
+#include "gl2d/TextureAtlas.hpp"
 #include "gl2d/Time.hpp"
 #include "gl2d/Transform.hpp"
 #include "gl2d/Transformable.hpp"

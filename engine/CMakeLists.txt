@@ -38,6 +38,7 @@ add_library(engine STATIC
     src/SpriteSheet.cpp
     src/Text.cpp
     src/Texture.cpp
+    src/TextureAtlas.cpp
     src/Transform.cpp
     src/Transformable.cpp
     src/Utf8.cpp
