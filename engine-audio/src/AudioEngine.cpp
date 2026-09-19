@@ -213,6 +213,15 @@ float AudioEngine::getVolume() const {
 	return ma_engine_get_volume(engine);
 }
 
+void AudioEngine::setListenerPosition(float x, float y, float z) {
+	ma_engine_listener_set_position(engine, 0, x, y, z);
+}
+
+std::array<float, 3> AudioEngine::getListenerPosition() const {
+	ma_vec3f position = ma_engine_listener_get_position(engine, 0);
+	return { position.x, position.y, position.z };
+}
+
 ma_engine* AudioEngine::nativeEngine() const {
 	return engine;
 }

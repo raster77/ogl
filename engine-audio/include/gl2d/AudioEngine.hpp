@@ -1,6 +1,7 @@
 #ifndef AUDIOENGINE_HPP_
 #define AUDIOENGINE_HPP_
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -95,6 +96,30 @@ public:
 	 * @return The linear amplitude multiplier, `1.0` by default.
 	 */
 	float getVolume() const;
+
+	/**
+	 * @brief Sets the position of the listener spatialized sources are panned and attenuated
+	 * around.
+	 *
+	 * gl2d exposes a single listener, always miniaudio's listener index 0 -- one global listener,
+	 * matching SFML's `sf::Listener` -- so this is the counterpart to `SoundSource::setPosition` on
+	 * every `Sound`/`Music` that has `setSpatializationEnabled(true)`. Typically set once per frame
+	 * to the camera's or the player's world position; a source that never enables spatialization is
+	 * unaffected by it.
+	 *
+	 * @param x World X coordinate.
+	 * @param y World Y coordinate.
+	 * @param z World Z coordinate; `0` (the default) is enough for a purely 2D game, where only the
+	 * X/Y difference between a source and the listener should matter.
+	 */
+	void setListenerPosition(float x, float y, float z = 0.0f);
+
+	/**
+	 * @brief Gets the listener position set with `setListenerPosition`.
+	 *
+	 * @return The position as `{x, y, z}`, `{0, 0, 0}` by default.
+	 */
+	std::array<float, 3> getListenerPosition() const;
 
 private:
 	friend class SoundSource;

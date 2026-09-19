@@ -65,8 +65,8 @@ public:
 	/**
 	 * @brief Replaces the buffer this sound plays, stopping any current playback.
 	 *
-	 * Volume, pitch and looping are kept: they belong to the source, not to the buffer. The playing
-	 * offset goes back to the beginning.
+	 * Volume, pitch, looping and spatialization settings are kept: they belong to the source, not
+	 * to the buffer. The playing offset goes back to the beginning.
 	 *
 	 * @param newBuffer The buffer to play from now on.
 	 */

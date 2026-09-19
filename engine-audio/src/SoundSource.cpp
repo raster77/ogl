@@ -12,7 +12,10 @@ SoundSource::SoundSource(AudioEngine& engine) : engine(&engine) {
 
 SoundSource::SoundSource(SoundSource&& other) noexcept :
 		engine(other.engine), sound(std::exchange(other.sound, nullptr)), valid(std::exchange(other.valid, false)),
-		volume(other.volume), pitch(other.pitch), looping(other.looping) {
+		volume(other.volume), pitch(other.pitch), looping(other.looping),
+		spatializationEnabled(other.spatializationEnabled), positionX(other.positionX), positionY(other.positionY),
+		positionZ(other.positionZ), relativeToListener(other.relativeToListener), minDistance(other.minDistance),
+		maxDistance(other.maxDistance), attenuation(other.attenuation) {
 }
 
 SoundSource& SoundSource::operator=(SoundSource&& other) noexcept {
@@ -22,6 +25,14 @@ SoundSource& SoundSource::operator=(SoundSource&& other) noexcept {
 	volume = other.volume;
 	pitch = other.pitch;
 	looping = other.looping;
+	spatializationEnabled = other.spatializationEnabled;
+	positionX = other.positionX;
+	positionY = other.positionY;
+	positionZ = other.positionZ;
+	relativeToListener = other.relativeToListener;
+	minDistance = other.minDistance;
+	maxDistance = other.maxDistance;
+	attenuation = other.attenuation;
 	return *this;
 }
 
@@ -33,6 +44,12 @@ void SoundSource::applySettings() {
 	ma_sound_set_volume(sound, volume);
 	ma_sound_set_pitch(sound, pitch);
 	ma_sound_set_looping(sound, looping ? MA_TRUE : MA_FALSE);
+	ma_sound_set_spatialization_enabled(sound, spatializationEnabled ? MA_TRUE : MA_FALSE);
+	ma_sound_set_position(sound, positionX, positionY, positionZ);
+	ma_sound_set_positioning(sound, relativeToListener ? ma_positioning_relative : ma_positioning_absolute);
+	ma_sound_set_min_distance(sound, minDistance);
+	ma_sound_set_max_distance(sound, maxDistance);
+	ma_sound_set_rolloff(sound, attenuation);
 }
 
 bool SoundSource::isValid() const {
@@ -98,6 +115,62 @@ void SoundSource::setPitch(float pitch) {
 
 float SoundSource::getPitch() const {
 	return pitch;
+}
+
+void SoundSource::setSpatializationEnabled(bool enabled) {
+	spatializationEnabled = enabled;
+	ma_sound_set_spatialization_enabled(sound, enabled ? MA_TRUE : MA_FALSE);
+}
+
+bool SoundSource::isSpatializationEnabled() const {
+	return spatializationEnabled;
+}
+
+void SoundSource::setPosition(float x, float y, float z) {
+	positionX = x;
+	positionY = y;
+	positionZ = z;
+	ma_sound_set_position(sound, x, y, z);
+}
+
+std::array<float, 3> SoundSource::getPosition() const {
+	return { positionX, positionY, positionZ };
+}
+
+void SoundSource::setRelativeToListener(bool relative) {
+	relativeToListener = relative;
+	ma_sound_set_positioning(sound, relative ? ma_positioning_relative : ma_positioning_absolute);
+}
+
+bool SoundSource::isRelativeToListener() const {
+	return relativeToListener;
+}
+
+void SoundSource::setMinDistance(float distance) {
+	minDistance = distance;
+	ma_sound_set_min_distance(sound, distance);
+}
+
+float SoundSource::getMinDistance() const {
+	return minDistance;
+}
+
+void SoundSource::setMaxDistance(float distance) {
+	maxDistance = distance;
+	ma_sound_set_max_distance(sound, distance);
+}
+
+float SoundSource::getMaxDistance() const {
+	return maxDistance;
+}
+
+void SoundSource::setAttenuation(float attenuation) {
+	this->attenuation = attenuation;
+	ma_sound_set_rolloff(sound, attenuation);
+}
+
+float SoundSource::getAttenuation() const {
+	return attenuation;
 }
 
 Time SoundSource::getDuration() const {
