@@ -7,8 +7,7 @@ class RenderWindow;
 struct RenderStates;
 
 /**
- * @brief Interface for any object that can be submitted to `RenderWindow::draw`, in the style of
- * SFML's `sf::Drawable`.
+ * @brief Interface for any object that can be submitted to `RenderWindow::draw`.
  *
  * User-defined drawables can implement this interface directly; built-in shapes
  * (`RectangleShape`, `Sprite`, `CircleShape`) already do.

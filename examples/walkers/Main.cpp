@@ -289,7 +289,7 @@ int main() {
 		window.draw(hudText);
 
 		controlsText.setPosition(gl2d::Vec2(20.0f,
-				static_cast<float>(window.getHeight()) - controlsText.getLocalBounds().y - 16.0f));
+				static_cast<float>(window.getHeight()) - controlsText.getLocalBounds().height - 16.0f));
 		window.draw(controlsText);
 
 		const std::vector<walkers::GenerationStats>& history = population.getHistory();

@@ -75,7 +75,7 @@ int main() {
 	 * documentation), so the square still lands top-left, just softened at its edge. */
 	expect("still renders after a resize", 20, 20, 200, 255, 0, 0);
 
-	/* --- resize() and the scene's view (code-review-before-commit.md, section 1.2) --- */
+	/* --- resize() and the scene's view (section 1.2 of an earlier code review) --- */
 	std::printf("resize() and the chain's view:\n");
 
 	gl2d::PostProcessChain viewedChain(window, 200, 200);

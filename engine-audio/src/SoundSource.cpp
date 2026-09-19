@@ -3,13 +3,36 @@
 
 #include <miniaudio.h>
 
+#include <utility>
+
 namespace gl2d {
 
 SoundSource::SoundSource(AudioEngine& engine) : engine(&engine) {
 }
 
+SoundSource::SoundSource(SoundSource&& other) noexcept :
+		engine(other.engine), sound(std::exchange(other.sound, nullptr)), valid(std::exchange(other.valid, false)),
+		volume(other.volume), pitch(other.pitch), looping(other.looping) {
+}
+
+SoundSource& SoundSource::operator=(SoundSource&& other) noexcept {
+	engine = other.engine;
+	sound = std::exchange(other.sound, nullptr);
+	valid = std::exchange(other.valid, false);
+	volume = other.volume;
+	pitch = other.pitch;
+	looping = other.looping;
+	return *this;
+}
+
 ma_engine* SoundSource::nativeEngine() const {
 	return engine->nativeEngine();
+}
+
+void SoundSource::applySettings() {
+	ma_sound_set_volume(sound, volume);
+	ma_sound_set_pitch(sound, pitch);
+	ma_sound_set_looping(sound, looping ? MA_TRUE : MA_FALSE);
 }
 
 bool SoundSource::isValid() const {
@@ -51,27 +74,30 @@ SoundSource::Status SoundSource::getStatus() const {
 }
 
 void SoundSource::setLooping(bool looping) {
+	this->looping = looping;
 	ma_sound_set_looping(sound, looping ? MA_TRUE : MA_FALSE);
 }
 
 bool SoundSource::isLooping() const {
-	return ma_sound_is_looping(sound) == MA_TRUE;
+	return looping;
 }
 
 void SoundSource::setVolume(float volume) {
+	this->volume = volume;
 	ma_sound_set_volume(sound, volume);
 }
 
 float SoundSource::getVolume() const {
-	return ma_sound_get_volume(sound);
+	return volume;
 }
 
 void SoundSource::setPitch(float pitch) {
+	this->pitch = pitch;
 	ma_sound_set_pitch(sound, pitch);
 }
 
 float SoundSource::getPitch() const {
-	return ma_sound_get_pitch(sound);
+	return pitch;
 }
 
 Time SoundSource::getDuration() const {

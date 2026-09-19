@@ -6,7 +6,7 @@
 namespace gl2d {
 
 /**
- * @brief A 2D camera defined by a center, a size and a rotation, in the style of SFML's `sf::View`.
+ * @brief A 2D camera defined by a center, a size and a rotation.
  *
  * Uses a screen-like coordinate system: for a view with no rotation, `getCenter() - getSize() / 2`
  * is the top-left corner and Y grows downward.
@@ -16,7 +16,7 @@ public:
 	/**
 	 * @brief Builds a default view: a 1000x1000 area whose top-left corner is (0, 0), no rotation.
 	 *
-	 * Matches SFML's default `sf::View`, and -- unlike a zero-sized one -- is directly usable.
+	 * Unlike a zero-sized one, it is directly usable.
 	 */
 	View();
 
@@ -81,10 +81,10 @@ public:
 	 * smaller one (e.g. position `(0.7, 0.0)`, size `(0.3, 0.3)`) layered over a corner. Coordinates
 	 * are normalized to `[0, 1]` regardless of the target's actual pixel size, so the same view
 	 * definition works whether the target is a window or a `RenderTexture` of any dimensions.
-	 * Matches SFML's `sf::View::setViewport`, expressed as two `Vec2`s rather than an `sf::FloatRect`
-	 * -- this engine's only rect type, `IntRect`, is integer and texel-space (`Sprite::setTextureRect`),
-	 * not a fit for a normalized float rect; the same reasoning `RenderWindow::drawQuad`'s
-	 * `texCoordMin`/`texCoordMax` follows for a texture sub-rectangle.
+	 * Expressed as two `Vec2`s rather than a float rect -- this engine's only rect type, `IntRect`,
+	 * is integer and texel-space (`Sprite::setTextureRect`), not a fit for a normalized float rect;
+	 * the same reasoning `RenderWindow::drawQuad`'s `texCoordMin`/`texCoordMax` follows for a
+	 * texture sub-rectangle.
 	 *
 	 * @param newPosition Normalized top-left corner of the viewport; `(0, 0)` by default.
 	 * @param newSize Normalized width and height of the viewport; `(1, 1)` by default.

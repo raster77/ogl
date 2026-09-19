@@ -1,4 +1,4 @@
-#include "gl2d/StbVorbisDecodingBackend.hpp"
+#include "StbVorbisDecodingBackend.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -13,8 +13,7 @@ static void check(const char* what, bool ok) {
 /*
  * The bytes of assets/test-tone.ogg, plus a read/seek cursor over them, so the decoder can be
  * opened through the backend's *generic* onInit -- the entry point both Music (streaming) and
- * SoundBuffer (ma_decode_file, via ma_decoder_init_vfs) actually land on. onInitFile is never
- * reached by either, so opening through it here would test nothing that ships.
+ * SoundBuffer (via ma_decoder_init_vfs) actually land on. The bridge has no onInitFile at all.
  */
 static std::vector<unsigned char> fileBytes;
 static std::size_t cursor = 0;

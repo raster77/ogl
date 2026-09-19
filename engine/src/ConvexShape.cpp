@@ -40,8 +40,7 @@ Vec2 edgeNormal(const Vec2& p0, const Vec2& p1) {
  * @brief Builds the triangle strip ring forming a convex polygon's outline.
  *
  * For each point, the two adjacent edges' normals are mitred together into one direction that
- * keeps the ring a uniform `thickness` away from the boundary even at a sharp corner (the same
- * construction SFML's `sf::Shape` uses for `RectangleShape`/`CircleShape`/`ConvexShape` alike).
+ * keeps the ring a uniform `thickness` away from the boundary even at a sharp corner.
  * Each point contributes an (on the boundary, offset outward) pair; the first pair is duplicated at
  * the end to close the strip back onto itself.
  *
@@ -127,8 +126,8 @@ std::size_t ConvexShape::getPointCount() const {
 
 void ConvexShape::setPoint(std::size_t index, const Vec2& point) {
 	/* Asserted rather than clamped, unlike the rest of engine/: an out-of-range index has no sensible
-	 * fallback point to stand in for, and this matches std::vector's and sf::ConvexShape's contract.
-	 * The assert only makes the precondition the Doxygen states fail loudly in a debug build. */
+	 * fallback point to stand in for, and this matches std::vector's contract. The assert only
+	 * makes the precondition the Doxygen states fail loudly in a debug build. */
 	assert(index < points.size());
 
 	points[index] = point;
@@ -151,7 +150,7 @@ FloatRect ConvexShape::getGlobalBounds() const {
 	Vec2 boundsMin, boundsMax;
 	transformAabb(getGlobalTransform(), cachedBoundsMin, cachedBoundsMax, boundsMin, boundsMax);
 
-	return FloatRect(boundsMin.x, boundsMin.y, boundsMax.x - boundsMin.x, boundsMax.y - boundsMin.y);
+	return FloatRect::fromMinMax(boundsMin, boundsMax);
 }
 
 void ConvexShape::setColor(const Color& newColor) {

@@ -73,8 +73,12 @@ public:
 	/**
 	 * @brief Gets the name of the playback device this engine is currently using.
 	 *
+	 * Enumerates the system's devices on every call, which takes milliseconds on WASAPI or
+	 * PulseAudio: ask once and keep the answer, never per frame.
+	 *
 	 * @return The active playback device's name, spelled as `getAvailableDevices()` lists it, or an
-	 * empty string if the engine is invalid.
+	 * empty string if the engine is invalid or its device cannot be found in that list (the default
+	 * device, on a backend that flags none of its devices as the default).
 	 */
 	std::string getDevice() const;
 

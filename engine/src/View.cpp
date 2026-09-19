@@ -61,7 +61,7 @@ Mat4 View::getViewProjectionMatrix() const {
 	/* Centered on the origin, not on `center`: the view matrix below already translates world
 	 * coordinates so that `center` lands on the origin. Bottom/top are swapped on purpose, to flip
 	 * the Y axis so that, with no rotation, increasing world Y moves down the screen (a
-	 * screen-like, SFML-like convention). */
+	 * screen-like convention). */
 	Mat4 projection = Mat4::ortho(-halfWidth, halfWidth, halfHeight, -halfHeight, -1.0f, 1.0f);
 
 	Mat4 inverseRotation = Mat4::rotateZ(-toRadians(rotation));

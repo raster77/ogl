@@ -11,7 +11,7 @@
 namespace gl2d {
 
 /**
- * @brief A window or input event, in the style of SFML 3's `sf::Event`.
+ * @brief A window or input event.
  *
  * Wraps one of the nested payload types below in a `std::variant`. Retrieve one from
  * `RenderWindow::pollEvent`, then narrow it with `is<T>()`/`getIf<T>()`:
@@ -28,7 +28,7 @@ namespace gl2d {
 class Event {
 public:
 	/** @brief The window was asked to close (e.g. the OS close button). Does not close it -- call
-	 * `RenderWindow::close()` in response, as in SFML. */
+	 * `RenderWindow::close()` in response. */
 	struct Closed {
 	};
 
@@ -57,8 +57,17 @@ public:
 
 	/** @brief A key was pressed, or is auto-repeating while held down. */
 	struct KeyPressed {
-		/** @brief Key that was pressed. */
+		/**
+		 * @brief Key that was pressed, as the character it types in the active layout: the key
+		 * labelled "Z" is `Key::Z` on QWERTY and AZERTY alike. The one to test for a shortcut.
+		 */
 		Keyboard::Key code;
+
+		/**
+		 * @brief Physical position of the key that was pressed, named after the US layout: the key
+		 * labelled "Z" on AZERTY is `Scancode::W`. The one to test for a movement binding.
+		 */
+		Keyboard::Scancode scancode;
 
 		/** @brief Whether an Alt key was held. */
 		bool alt;
@@ -75,8 +84,17 @@ public:
 
 	/** @brief A key was released. */
 	struct KeyReleased {
-		/** @brief Key that was released. */
+		/**
+		 * @brief Key that was released, as the character it types in the active layout: the key
+		 * labelled "Z" is `Key::Z` on QWERTY and AZERTY alike. The one to test for a shortcut.
+		 */
 		Keyboard::Key code;
+
+		/**
+		 * @brief Physical position of the key that was released, named after the US layout: the key
+		 * labelled "Z" on AZERTY is `Scancode::W`. The one to test for a movement binding.
+		 */
+		Keyboard::Scancode scancode;
 
 		/** @brief Whether an Alt key was held. */
 		bool alt;

@@ -93,7 +93,10 @@ public:
 	 * and center cells stretch. If `getSize()` is smaller than `left + right` (or `top + bottom`),
 	 * both insets on that axis are scaled down proportionally so they still sum to the available size
 	 * -- the same clamp real 9-slice implementations apply -- rather than letting the corners overlap.
-	 * Negative widths are clamped to zero.
+	 * The same clamp applies on the source side, against `getTextureRect()`, at draw time (the rect
+	 * can still change after this call): borders summing past the rect's width or height shrink to
+	 * fit it, so no cell ever samples outside the rect -- a neighboring frame, in an atlas. Negative
+	 * widths are clamped to zero.
 	 *
 	 * @param left Left border width.
 	 * @param top Top border width.

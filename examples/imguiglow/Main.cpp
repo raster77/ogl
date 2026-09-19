@@ -55,7 +55,7 @@ int main() {
 
 	gl2d::Text captionText(font, "driven live from the panel on the right", 22.0f);
 	captionText.setColor(gl2d::Color::WHITE);
-	gl2d::Vec2 captionBounds = captionText.getLocalBounds();
+	gl2d::Vec2 captionBounds = captionText.getLocalBounds().getSize();
 	captionText.setOrigin(captionBounds * 0.5f);
 	captionText.setPosition(center + gl2d::Vec2(0.0f, 10.0f));
 
@@ -154,7 +154,7 @@ int main() {
 
 		/* The scene follows whatever the panel above just set -- nothing here reads ImGui state
 		 * again, it only reacts to the plain gl2d/float variables the widgets wrote into. */
-		signText.setOrigin(signText.getLocalBounds() * 0.5f);
+		signText.setOrigin(signText.getLocalBounds().getSize() * 0.5f);
 		signText.setPosition(center + gl2d::Vec2(0.0f, -80.0f));
 
 		orb.setRadius(orbRadius);

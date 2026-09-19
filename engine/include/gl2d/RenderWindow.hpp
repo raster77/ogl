@@ -77,10 +77,9 @@ struct WindowProps {
 };
 
 /**
- * @brief A window with an OpenGL 3.3 core context that `Drawable` objects can be drawn into, in the
- * style of SFML's `sf::RenderWindow`.
+ * @brief A window with an OpenGL 3.3 core context that `Drawable` objects can be drawn into.
  *
- * Typical usage mirrors SFML:
+ * Typical usage:
  * @code
  * gl2d::RenderWindow window(gl2d::WindowProps("my game", 1280, 720));
  * while (!window.shouldClose()) {
@@ -229,7 +228,7 @@ public:
 	 * previous view.
 	 *
 	 * The active view is **not** adjusted when the window is resized -- the same world area stays
-	 * visible and its contents stretch, as in SFML. Handle a resize by setting a view yourself, or
+	 * visible and its contents stretch. Handle a resize by setting a view yourself, or
 	 * by going back to `getDefaultView()`, which does follow the window.
 	 *
 	 * @param newView View to activate.
@@ -263,7 +262,7 @@ public:
 	 * an interface on top of a scene rendered through a camera.
 	 *
 	 * It follows the framebuffer across resizes; the active view deliberately does not, so a caller's
-	 * camera survives one (the content stretches instead, as in SFML).
+	 * camera survives one (the content stretches instead).
 	 *
 	 * @return The window-sized view.
 	 */
@@ -470,6 +469,11 @@ public:
 	 * call. A positive `depth` makes every draw afterward -- through this `RenderWindow`, by any
 	 * `Canvas` or otherwise, the same "global GL state, not scoped to one `Canvas`" caveat
 	 * `setScissor` already carries -- pass only where the mask just built reads `depth` or higher.
+	 *
+	 * Unlike the scissor rectangle, the mask does **not** follow a render target switch: it lives in
+	 * the stencil buffer of the target it was built on, so testing another framebuffer against it is
+	 * meaningless. Switching to any other target suspends the test, and switching back to the one it
+	 * was built on resumes it (see `bindRenderTarget`).
 	 */
 	void endClipMaskBuild(int depth);
 
@@ -552,13 +556,12 @@ public:
 	void setRenderTarget();
 
 	/**
-	 * @brief Pops the next pending window/input event, if any, in the style of SFML 3's
-	 * `sf::Window::pollEvent`.
+	 * @brief Pops the next pending window/input event, if any.
 	 *
 	 * The first call with no event already buffered pumps GLFW's event queue (what `display()` used
 	 * to do implicitly); further calls in the same batch just drain what was already collected. A
-	 * caller that never calls this never processes window/input events at all, matching SFML -- a
-	 * typical frame calls it in a loop until it returns an empty optional, before drawing:
+	 * caller that never calls this never processes window/input events at all -- a typical frame
+	 * calls it in a loop until it returns an empty optional, before drawing:
 	 * @code
 	 * while (std::optional<gl2d::Event> event = window.pollEvent()) {
 	 *     if (event->is<gl2d::Event::Closed>()) {
@@ -567,8 +570,8 @@ public:
 	 * }
 	 * @endcode
 	 *
-	 * The OS close button raises `Event::Closed` rather than closing the window on its own, again as
-	 * in SFML: handle it by calling `close()`.
+	 * The OS close button raises `Event::Closed` rather than closing the window on its own: handle
+	 * it by calling `close()`.
 	 *
 	 * @return The next event, or an empty optional if none is pending.
 	 */
@@ -669,7 +672,10 @@ public:
 	 * with that vertex's color, the same contract `drawQuad`'s `texture` follows; an empty or
 	 * invalid pointer (the default) draws flat-colored, ignoring every vertex's `texCoord` --
 	 * `PrimitiveArray`'s and `ConvexShape`'s existing, untextured usage. `Canvas` is the one caller
-	 * that passes one, for a `CanvasPattern`-filled `fill()`/`stroke()`.
+	 * that passes one, for a `CanvasPattern`-filled `fill()`/`stroke()`. A texture reporting
+	 * `Texture2D::arePixelsFlipped` (a `RenderTexture`'s) has every `texCoord.y` mirrored to
+	 * `1 - y` on the way in, the same compensation `drawQuad` applies, so callers always address
+	 * a texture top-down whatever its storage order.
 	 */
 	void drawPrimitives(const Mat4& transform, const Vertex* vertices, std::size_t count,
 			PrimitiveType type, const std::shared_ptr<Shader>& customShader = nullptr,
@@ -876,9 +882,9 @@ private:
 	/**
 	 * @brief GLFW callback for the OS close button (or an equivalent close request).
 	 *
-	 * Cancels GLFW's default behaviour of marking the window as should-close on its own, so that --
-	 * as in SFML -- closing only happens once the application handles the resulting `Event::Closed`
-	 * and calls `close()` itself.
+	 * Cancels GLFW's default behaviour of marking the window as should-close on its own, so that
+	 * closing only happens once the application handles the resulting `Event::Closed` and calls
+	 * `close()` itself.
 	 *
 	 * @param nativeWindow GLFW handle of the window being asked to close.
 	 */
@@ -895,12 +901,13 @@ private:
 	/**
 	 * @brief GLFW callback enqueuing `Event::KeyPressed`/`Event::KeyReleased`.
 	 *
-	 * A held key auto-repeating is reported as another `Event::KeyPressed`, matching SFML's default
-	 * (key-repeat-enabled) behaviour.
+	 * A held key auto-repeating is reported as another `Event::KeyPressed`, matching GLFW's default
+	 * (key-repeat-enabled) behaviour. Each event carries both identities of the key: its physical
+	 * `Keyboard::Scancode` and the `Keyboard::Key` it types in the active layout (`Keyboard::localize`).
 	 *
 	 * @param nativeWindow GLFW handle of the window that received the key event.
-	 * @param key GLFW key code.
-	 * @param scancode Platform-specific scancode, unused.
+	 * @param key GLFW key code -- itself a physical position, mapped to `Keyboard::Scancode`.
+	 * @param scancode Platform-specific scancode, unused: `key` already identifies the physical key.
 	 * @param action `GLFW_PRESS`, `GLFW_RELEASE` or `GLFW_REPEAT`.
 	 * @param mods Bitmask of modifier keys held (`GLFW_MOD_*`).
 	 */
@@ -1016,6 +1023,12 @@ private:
 	 * Shared by `clear()`, `clear(RenderTexture&, ...)` and `display()`, so the target/viewport/view
 	 * stay consistent even if the caller never explicitly switches back to the window (`display()`
 	 * always rebinds it before presenting).
+	 *
+	 * Re-applies the scissor rectangle against the new target (it deliberately carries across a
+	 * switch), but enables the stencil test only if the new target is the one the current exact-shape
+	 * clip mask was built on (`clipMaskFramebuffer`): a mask belongs to one framebuffer's stencil
+	 * buffer, and testing another target against it would reject fragments against whatever that
+	 * target's never-cleared stencil happens to hold.
 	 *
 	 * @param framebufferId Framebuffer to bind (0 for the window's own).
 	 * @param width Target width, in pixels/texels.
@@ -1273,6 +1286,14 @@ private:
 	 * success, so a setScissor() before the first clear()/display() still flips correctly. */
 	int activeRenderTargetWidth = 0;
 	int activeRenderTargetHeight = 0;
+
+	/* Framebuffer bindRenderTarget last bound (0 for the window's own). */
+	uint32_t activeFramebufferId = 0;
+
+	/* Framebuffer whose stencil buffer holds the active exact-shape clip mask (set by a positive
+	 * endClipMaskBuild), or empty while no clip is active. bindRenderTarget enables GL_STENCIL_TEST
+	 * only while this is the bound target. */
+	std::optional<uint32_t> clipMaskFramebuffer;
 
 	/* Rectangle passed to setScissor, in top-left-origin, Y-down pixels of the active render target;
 	 * empty while the scissor test is disabled (the default, or after resetScissor). */

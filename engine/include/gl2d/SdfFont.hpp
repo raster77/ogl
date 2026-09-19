@@ -162,7 +162,7 @@ public:
 	 * failing to compile -- an error is logged to `std::cerr` and the font is left invalid (see
 	 * `isValid`).
 	 *
-	 * @param path Path to a `.ttf`/`.otf` file.
+	 * @param path Path to a `.ttf`/`.otf` file, UTF-8 encoded (also on Windows).
 	 */
 	explicit SdfFont(const std::string& path);
 

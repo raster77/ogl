@@ -8,8 +8,7 @@ namespace gl2d {
 class RenderWindow;
 
 /**
- * @brief Mouse button identifiers and real-time mouse state queries, in the style of SFML's
- * `sf::Mouse`.
+ * @brief Mouse button identifiers and real-time mouse state queries.
  */
 class Mouse {
 public:
@@ -23,8 +22,8 @@ public:
 	/**
 	 * @brief Tells whether a mouse button is currently held down.
 	 *
-	 * Unlike SFML's OS-wide query, GLFW only tracks button state per window, so this takes one to
-	 * query -- see `Keyboard::isKeyPressed` for the same reason on the keyboard side.
+	 * GLFW only tracks button state per window, so this takes one to query -- see
+	 * `Keyboard::isKeyPressed` for the same reason on the keyboard side.
 	 *
 	 * @param window Window to query button state from.
 	 * @param button Button to check.

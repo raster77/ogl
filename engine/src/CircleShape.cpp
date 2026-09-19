@@ -29,7 +29,7 @@ FloatRect CircleShape::getGlobalBounds() const {
 	transformAabb(getGlobalTransform(), Vec2(-grow, -grow),
 			Vec2(radius * 2.0f + grow, radius * 2.0f + grow), boundsMin, boundsMax);
 
-	return FloatRect(boundsMin.x, boundsMin.y, boundsMax.x - boundsMin.x, boundsMax.y - boundsMin.y);
+	return FloatRect::fromMinMax(boundsMin, boundsMax);
 }
 
 void CircleShape::setPointCount(uint32_t newPointCount) {

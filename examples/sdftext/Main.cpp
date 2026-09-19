@@ -106,33 +106,33 @@ int main() {
 		float size = 140.0f + std::sin(time) * 80.0f;
 		bitmapText.setCharacterSize(size);
 		sdfText.setCharacterSize(size);
-		sdfText.setOrigin(sdfText.getLocalBounds() * 0.5f);
+		sdfText.setOrigin(sdfText.getLocalBounds().getSize() * 0.5f);
 
-		/* Each row is positioned from the previous row's actual measured bottom (getLocalBounds().y),
+		/* Each row is positioned from the previous row's actual measured bottom (getLocalBounds().height),
 		 * not a fixed guess: `size` growing the big lines taller must never push them into the row
 		 * below, so the layout is recomputed from real metrics every frame instead of hand-picked
 		 * pixel offsets that would only hold for one size. */
 		float y = margin;
 		caption.setPosition(gl2d::Vec2(margin, y));
-		y += caption.getLocalBounds().y + rowGap;
+		y += caption.getLocalBounds().height + rowGap;
 
 		bitmapText.setPosition(gl2d::Vec2(margin, y));
-		y += bitmapText.getLocalBounds().y + sectionGap;
+		y += bitmapText.getLocalBounds().height + sectionGap;
 
 		sdfCaption.setPosition(gl2d::Vec2(margin, y));
-		y += sdfCaption.getLocalBounds().y + rowGap;
+		y += sdfCaption.getLocalBounds().height + rowGap;
 
 		sdfText.setPosition(gl2d::Vec2(800.f, y));
 		sdfText.setRotation(140.f * time);
 
-		/* Right-aligned from the window's own width via getLocalBounds(), the same "recompute from
+		/* Right-aligned from the window's own width via getLocalBounds().getSize(), the same "recompute from
 		 * real metrics" reasoning as the row layout above -- static content, but a right-aligned
 		 * caption still needs its actual measured width to sit flush against the margin. */
-		float iconCaptionX = static_cast<float>(windowProps.width) - iconCaption.getLocalBounds().x - margin;
+		float iconCaptionX = static_cast<float>(windowProps.width) - iconCaption.getLocalBounds().width - margin;
 		iconCaption.setPosition(gl2d::Vec2(iconCaptionX, margin));
 
-		float iconY = margin + iconCaption.getLocalBounds().y + rowGap;
-		float iconX = static_cast<float>(windowProps.width) - iconText.getLocalBounds().x - margin;
+		float iconY = margin + iconCaption.getLocalBounds().height + rowGap;
+		float iconX = static_cast<float>(windowProps.width) - iconText.getLocalBounds().width - margin;
 		iconText.setPosition(gl2d::Vec2(iconX, iconY));
 
 		window.clear(gl2d::Color(20, 20, 28));

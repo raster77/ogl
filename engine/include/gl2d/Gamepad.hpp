@@ -6,11 +6,10 @@
 namespace gl2d {
 
 /**
- * @brief Gamepad identifiers and real-time gamepad state queries, in the style of SFML's
- * `sf::Joystick` -- but built on GLFW's standardized gamepad mapping (the SDL `gamecontrollerdb`
- * layout) rather than a device's raw axes/buttons, so `Button::A`/`Axis::LeftX` mean the same
- * physical control on an Xbox, PlayStation or generic controller instead of an ordinal that varies
- * by device and driver.
+ * @brief Gamepad identifiers and real-time gamepad state queries, built on GLFW's standardized
+ * gamepad mapping (the SDL `gamecontrollerdb` layout) rather than a device's raw axes/buttons, so
+ * `Button::A`/`Axis::LeftX` mean the same physical control on an Xbox, PlayStation or generic
+ * controller instead of an ordinal that varies by device and driver.
  *
  * Unlike `Keyboard`/`Mouse`, none of these queries take a `RenderWindow&`: GLFW tracks joystick/
  * gamepad state process-wide rather than per window (there is no windowed overload of

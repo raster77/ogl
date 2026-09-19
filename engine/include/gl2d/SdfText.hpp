@@ -3,6 +3,7 @@
 
 #include "gl2d/Color.hpp"
 #include "gl2d/Drawable.hpp"
+#include "gl2d/Rect.hpp"
 #include "gl2d/SdfFont.hpp"
 #include "gl2d/Transformable.hpp"
 
@@ -163,12 +164,30 @@ public:
 	/**
 	 * @brief Gets the local bounding box of the whole string.
 	 *
-	 * Meant for centering or layout via `Transformable::setOrigin`, the same way `Text`'s does.
+	 * Meant for centering or layout via `Transformable::setOrigin`, the same way `Text`'s does. Its
+	 * `left`/`top` are always `(0, 0)`, the top-left corner of the first line; `getSize()` is the part
+	 * layout code usually wants.
 	 *
-	 * @return Width (of the widest line) and height (down to the last line's baseline), in pixels;
-	 * zero-sized for an empty string or a text with no valid font set.
+	 * This is an *advance* box, not an ink box: it spans the pen's travel, not the glyphs' own pixels,
+	 * so a glyph with a negative left bearing, or one overhanging its own advance, can draw slightly
+	 * outside it horizontally.
+	 *
+	 * @return Width (of the widest line) and height (one font line height per line), in pixels,
+	 * at `(0, 0)`; zero-sized for an empty string or a text with no valid font set.
 	 */
-	Vec2 getLocalBounds() const;
+	FloatRect getLocalBounds() const;
+
+	/**
+	 * @brief Gets the text's bounding box in world space, for hit-testing/collision (a clickable
+	 * label, say).
+	 *
+	 * `Transformable::getGlobalTransform()` applied to `getLocalBounds()`, so it follows a parent set
+	 * with `Transformable::setParent` just like the shapes' bounds do. Inherits the local box's
+	 * advance-box semantics (see `getLocalBounds`).
+	 *
+	 * @return The text's world-space bounding box.
+	 */
+	FloatRect getGlobalBounds() const;
 
 protected:
 	/**

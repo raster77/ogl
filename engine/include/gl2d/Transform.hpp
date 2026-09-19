@@ -6,8 +6,7 @@
 namespace gl2d {
 
 /**
- * @brief A local-to-parent transform, built incrementally via translate/rotate/scale, in the style of
- * SFML's `sf::Transform`.
+ * @brief A local-to-parent transform, built incrementally via translate/rotate/scale.
  *
  * Unlike `Transformable` -- which decorates a `Drawable` shape with position/rotation/scale/origin
  * state and derives a matrix from it -- `Transform` is a standalone builder for callers constructing
@@ -73,6 +72,28 @@ public:
 	constexpr Transform& combine(const Transform& other) {
 		matrix = matrix * other.matrix;
 		return *this;
+	}
+
+	/**
+	 * @brief Builds the inverse transform.
+	 *
+	 * The way to an exact hit-test on a rotated shape, where `getGlobalBounds()`'s axis-aligned box
+	 * would also accept the box's empty corners: bring the world point back into the shape's local
+	 * space, then test it against the local geometry.
+	 *
+	 * ```cpp
+	 * gl2d::Vec2 local = gl2d::Transform(rect.getGlobalTransform()).getInverse().transformPoint(mouse);
+	 * bool hit = gl2d::FloatRect(0.0f, 0.0f, rect.getSize().x, rect.getSize().y).contains(local);
+	 * ```
+	 *
+	 * Assumes a 2D affine matrix (see `Mat4::inverseAffine2D`) -- always true of one built by
+	 * `translate`/`rotate`/`scale` or by `Transformable`, not necessarily of an arbitrary matrix
+	 * wrapped by the explicit constructor.
+	 *
+	 * @return The inverse transform, or the identity if this one is not invertible (a zero scale).
+	 */
+	constexpr Transform getInverse() const {
+		return Transform(matrix.inverseAffine2D());
 	}
 
 	/**

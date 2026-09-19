@@ -1,11 +1,14 @@
 #include "gl2d/SdfFont.hpp"
 
+#include "gl2d/FontFile.hpp"
+#include "gl2d/GlyphShelfPacker.hpp"
+
 #include "gl2d/RenderWindow.hpp"
 
 #include <stb_truetype.h>
 
 #include <algorithm>
-#include <fstream>
+#include <format>
 #include <iostream>
 #include <string>
 
@@ -75,31 +78,20 @@ void main()
  * @return The full fragment stage source, ready for `Shader`.
  */
 static std::string sdfFragmentSource() {
+	/* std::format, not std::to_string: the latter goes through %f and so honours LC_NUMERIC, which
+	 * under e.g. a French locale writes "0,705882" -- a GLSL syntax error that invalidates every
+	 * SdfFont. std::format is locale-independent unless asked otherwise with the L specifier, and
+	 * its shortest round-trip form always carries a '.' for a non-integral value like this one. */
 	return std::string("#version 330 core\n\nconst float ONEDGE = ")
-			+ std::to_string(static_cast<float>(SdfFont::ONEDGE_VALUE) / 255.0f) + ";\n"
+			+ std::format("{}", static_cast<float>(SdfFont::ONEDGE_VALUE) / 255.0f) + ";\n"
 			+ SDF_FRAGMENT_BODY;
 }
 
 } /* namespace */
 
 SdfFont::SdfFont(const std::string& path) : lineHeight(0.0f), ascent(0.0f) {
-	std::ifstream file(path, std::ios::binary | std::ios::ate);
-	if (!file) {
-		std::cerr << "[gl2d] failed to open font: " << path << std::endl;
-		return;
-	}
-
-	std::streamsize fileSize = file.tellg();
-	file.seekg(0, std::ios::beg);
-
-	if (fileSize <= 0) {
-		std::cerr << "[gl2d] empty or unreadable font: " << path << std::endl;
-		return;
-	}
-
-	std::vector<unsigned char> fontData(static_cast<size_t>(fileSize));
-	if (!file.read(reinterpret_cast<char*>(fontData.data()), fileSize)) {
-		std::cerr << "[gl2d] failed to read font: " << path << std::endl;
+	std::vector<unsigned char> fontData;
+	if (!readFontFile(path, fontData)) {
 		return;
 	}
 
@@ -135,7 +127,7 @@ SdfFont::SdfFont(const std::string& path) : lineHeight(0.0f), ascent(0.0f) {
 	std::vector<uint8_t> atlasAlpha(static_cast<size_t>(ATLAS_SIZE) * ATLAS_SIZE, 0);
 	glyphs.resize(CODEPOINT_COUNT);
 
-	/* Simple shelf packer: stbtt_GetCodepointSDF has no font-wide equivalent to
+	/* Shelf-packed (GlyphShelfPacker): stbtt_GetCodepointSDF has no font-wide equivalent to
 	 * stbtt_BakeFontBitmap (Font.cpp), so this class owns packing, one glyph bitmap at a time. A
 	 * gap between glyphs keeps GL_LINEAR sampling at a quad's texCoord edge from picking up a
 	 * neighboring glyph's texels. One pixel is all bilinear filtering can reach across; the second is
@@ -143,9 +135,7 @@ SdfFont::SdfFont(const std::string& path) : lineHeight(0.0f), ascent(0.0f) {
 	 * neighbor's own glyph shape either way, which starts at least PADDING pixels past its cell's
 	 * edge. */
 	constexpr uint32_t GLYPH_GAP = 2;
-	uint32_t penX = 0;
-	uint32_t penY = 0;
-	uint32_t rowHeight = 0;
+	GlyphShelfPacker packer(atlasAlpha, ATLAS_SIZE, GLYPH_GAP);
 	bool packingFailed = false;
 
 	for (uint32_t i = 0; i < CODEPOINT_COUNT && !packingFailed; ++i) {
@@ -172,55 +162,29 @@ SdfFont::SdfFont(const std::string& path) : lineHeight(0.0f), ascent(0.0f) {
 			continue;
 		}
 
-		/* Checked before the shelf logic below, which can only move a glyph to a fresh row: a glyph
-		 * wider than the whole atlas would still not fit after that reset, and the copy loop further
-		 * down would run past the end of its row -- and, on the last row, past the end of atlasAlpha.
-		 * Unreachable at the current constants (a 48px bake plus PADDING on each side stays around
-		 * 60px, against a 1024px atlas), but BAKED_PIXEL_HEIGHT, PADDING and ATLAS_SIZE are three
-		 * public constants that can be re-tuned independently. The height half is what the shelf
-		 * check below would catch anyway (penY is 0 on the first row); it is stated here so the two
-		 * dimensions fail the same way, with the message that names the actual cause. */
-		if (static_cast<uint32_t>(width) > ATLAS_SIZE || static_cast<uint32_t>(height) > ATLAS_SIZE) {
+		/* TooLarge is unreachable at the current constants (a 48px bake plus PADDING on each side
+		 * stays around 60px, against a 1024px atlas), but BAKED_PIXEL_HEIGHT, PADDING and ATLAS_SIZE are
+		 * three public constants that can be re-tuned independently -- so it fails the font with the
+		 * message that names the actual cause, rather than as a generic "did not fit". */
+		GlyphShelfPacker::Result packed = packer.pack(sdfBitmap, static_cast<uint32_t>(width),
+				static_cast<uint32_t>(height), glyphs[i].texCoordMin, glyphs[i].texCoordMax);
+		stbtt_FreeSDF(sdfBitmap, nullptr);
+
+		if (packed == GlyphShelfPacker::Result::TooLarge) {
 			std::cerr << "[gl2d] failed to bake SDF atlas (a " << width << "x" << height
 					<< " glyph is larger than the " << ATLAS_SIZE << "x" << ATLAS_SIZE << " atlas): "
 					<< path << std::endl;
-			stbtt_FreeSDF(sdfBitmap, nullptr);
 			packingFailed = true;
 			break;
 		}
-
-		if (penX + static_cast<uint32_t>(width) > ATLAS_SIZE) {
-			penX = 0;
-			penY += rowHeight + GLYPH_GAP;
-			rowHeight = 0;
-		}
-
-		if (penY + static_cast<uint32_t>(height) > ATLAS_SIZE) {
+		if (packed == GlyphShelfPacker::Result::AtlasFull) {
 			std::cerr << "[gl2d] failed to bake SDF atlas (glyphs did not fit): " << path << std::endl;
-			stbtt_FreeSDF(sdfBitmap, nullptr);
 			packingFailed = true;
 			break;
 		}
 
-		for (int row = 0; row < height; ++row) {
-			for (int col = 0; col < width; ++col) {
-				size_t dst = static_cast<size_t>(penY + static_cast<uint32_t>(row)) * ATLAS_SIZE +
-						(penX + static_cast<uint32_t>(col));
-				atlasAlpha[dst] = sdfBitmap[static_cast<size_t>(row) * width + col];
-			}
-		}
-
-		glyphs[i].texCoordMin = Vec2(static_cast<float>(penX) / static_cast<float>(ATLAS_SIZE),
-				static_cast<float>(penY) / static_cast<float>(ATLAS_SIZE));
-		glyphs[i].texCoordMax = Vec2(static_cast<float>(penX + static_cast<uint32_t>(width)) / static_cast<float>(ATLAS_SIZE),
-				static_cast<float>(penY + static_cast<uint32_t>(height)) / static_cast<float>(ATLAS_SIZE));
 		glyphs[i].size = Vec2(static_cast<float>(width), static_cast<float>(height));
 		glyphs[i].bearing = Vec2(static_cast<float>(xoff), static_cast<float>(yoff));
-
-		penX += static_cast<uint32_t>(width) + GLYPH_GAP;
-		rowHeight = std::max(rowHeight, static_cast<uint32_t>(height));
-
-		stbtt_FreeSDF(sdfBitmap, nullptr);
 	}
 
 	if (packingFailed) {
@@ -229,7 +193,7 @@ SdfFont::SdfFont(const std::string& path) : lineHeight(0.0f), ascent(0.0f) {
 	}
 
 	/* EXTRA_CODEPOINTS continue into the same shelf packer, picking up exactly where the main range's
-	 * penX/penY/rowHeight left off -- there's no stbtt_BakeFontBitmap call here to leave a leftover
+	 * packer left off -- there's no stbtt_BakeFontBitmap call here to leave a leftover
 	 * row behind the way Font.cpp's does, since every glyph in this class, main range or extra, is
 	 * already packed one at a time. Unlike the main range, a missing extra symbol is expected (see
 	 * EXTRA_CODEPOINTS' Doxygen) and non-fatal: it's skipped rather than failing the whole font, the
@@ -269,47 +233,24 @@ SdfFont::SdfFont(const std::string& path) : lineHeight(0.0f), ascent(0.0f) {
 			continue;
 		}
 
-		if (static_cast<uint32_t>(width) > ATLAS_SIZE || static_cast<uint32_t>(height) > ATLAS_SIZE) {
+		GlyphShelfPacker::Result packed = packer.pack(sdfBitmap, static_cast<uint32_t>(width),
+				static_cast<uint32_t>(height), extraGlyphs[i].texCoordMin, extraGlyphs[i].texCoordMax);
+		stbtt_FreeSDF(sdfBitmap, nullptr);
+
+		if (packed == GlyphShelfPacker::Result::TooLarge) {
 			std::cerr << "[gl2d] skipped extra symbol U+" << std::hex << static_cast<uint32_t>(EXTRA_CODEPOINTS[i])
 					<< std::dec << " (" << width << "x" << height << " is larger than the " << ATLAS_SIZE << "x"
 					<< ATLAS_SIZE << " atlas): " << path << std::endl;
-			stbtt_FreeSDF(sdfBitmap, nullptr);
 			continue;
 		}
-
-		if (penX + static_cast<uint32_t>(width) > ATLAS_SIZE) {
-			penX = 0;
-			penY += rowHeight + GLYPH_GAP;
-			rowHeight = 0;
-		}
-
-		if (penY + static_cast<uint32_t>(height) > ATLAS_SIZE) {
+		if (packed == GlyphShelfPacker::Result::AtlasFull) {
 			std::cerr << "[gl2d] skipped extra symbol U+" << std::hex << static_cast<uint32_t>(EXTRA_CODEPOINTS[i])
 					<< std::dec << " (no room left in the atlas): " << path << std::endl;
-			stbtt_FreeSDF(sdfBitmap, nullptr);
 			continue;
 		}
 
-		for (int row = 0; row < height; ++row) {
-			for (int col = 0; col < width; ++col) {
-				size_t dst = static_cast<size_t>(penY + static_cast<uint32_t>(row)) * ATLAS_SIZE +
-						(penX + static_cast<uint32_t>(col));
-				atlasAlpha[dst] = sdfBitmap[static_cast<size_t>(row) * width + col];
-			}
-		}
-
-		extraGlyphs[i].texCoordMin = Vec2(static_cast<float>(penX) / static_cast<float>(ATLAS_SIZE),
-				static_cast<float>(penY) / static_cast<float>(ATLAS_SIZE));
-		extraGlyphs[i].texCoordMax =
-				Vec2(static_cast<float>(penX + static_cast<uint32_t>(width)) / static_cast<float>(ATLAS_SIZE),
-						static_cast<float>(penY + static_cast<uint32_t>(height)) / static_cast<float>(ATLAS_SIZE));
 		extraGlyphs[i].size = Vec2(static_cast<float>(width), static_cast<float>(height));
 		extraGlyphs[i].bearing = Vec2(static_cast<float>(xoff), static_cast<float>(yoff));
-
-		penX += static_cast<uint32_t>(width) + GLYPH_GAP;
-		rowHeight = std::max(rowHeight, static_cast<uint32_t>(height));
-
-		stbtt_FreeSDF(sdfBitmap, nullptr);
 	}
 
 	/* Uploaded as-is into a Format::Alpha texture, for the same reason Font.cpp does with its

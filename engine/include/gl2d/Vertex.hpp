@@ -7,8 +7,7 @@
 namespace gl2d {
 
 /**
- * @brief One point of a `PrimitiveArray`: a local position and a color, in the style of SFML's
- * `sf::Vertex`.
+ * @brief One point of a `PrimitiveArray`: a local position and a color.
  */
 struct Vertex {
 	/**

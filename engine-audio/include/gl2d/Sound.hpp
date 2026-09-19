@@ -11,7 +11,7 @@ class AudioEngine;
 class SoundBuffer;
 
 /**
- * @brief Plays a `SoundBuffer`, in the style of SFML's `sf::Sound`.
+ * @brief Plays a `SoundBuffer`.
  *
  * Holds the buffer via `std::shared_ptr`, exactly like `Sprite` holds its `Texture2D`
  * (`std::shared_ptr<Texture2D>`) rather than a raw reference the caller must keep alive: a
@@ -44,7 +44,29 @@ public:
 	Sound& operator=(const Sound&) = delete;
 
 	/**
+	 * @brief Takes over another sound, playback included.
+	 *
+	 * A sound that is playing keeps playing, uninterrupted: only pointers change hands, since the
+	 * `ma_sound` and its buffer reference live on the heap. `other` is left invalid, and can be
+	 * destroyed or given a new buffer with `setBuffer`.
+	 *
+	 * @param other The sound to take over.
+	 */
+	Sound(Sound&& other) noexcept;
+
+	/**
+	 * @brief Stops and releases this sound, then takes over another one, playback included.
+	 *
+	 * @param other The sound to take over; left invalid, as by the move constructor.
+	 * @return This sound.
+	 */
+	Sound& operator=(Sound&& other) noexcept;
+
+	/**
 	 * @brief Replaces the buffer this sound plays, stopping any current playback.
+	 *
+	 * Volume, pitch and looping are kept: they belong to the source, not to the buffer. The playing
+	 * offset goes back to the beginning.
 	 *
 	 * @param newBuffer The buffer to play from now on.
 	 */

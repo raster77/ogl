@@ -117,7 +117,7 @@ public:
 	 * On failure -- an unreadable file, or glyphs that don't fit `ATLAS_SIZE` -- an error is logged
 	 * to `std::cerr` and the font is left invalid (see `isValid`).
 	 *
-	 * @param path Path to a `.ttf` file.
+	 * @param path Path to a `.ttf` file, UTF-8 encoded (also on Windows).
 	 */
 	explicit Font(const std::string& path);
 

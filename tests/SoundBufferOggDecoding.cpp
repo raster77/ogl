@@ -10,13 +10,12 @@ static void check(const char* what, bool ok) {
 
 int main() {
 	/* No AudioEngine/playback device needed -- SoundBuffer's one-shot decode is fully independent
-	 * of any device (ma_decode_file takes a standalone ma_decoder_config). Never skips.
+	 * of any device (its decoder takes a standalone ma_decoder_config). Never skips.
 	 *
-	 * This reaches the stb_vorbis bridge's *generic* onInit, not onInitFile: ma_decode_file goes
-	 * through ma_decoder_init_vfs, which hands a custom backend abstract read/seek callbacks just
-	 * as the resource manager's streaming path does. So this and MusicStreaming.cpp exercise the
-	 * same opener from two directions rather than two different ones, and onInitFile is reached by
-	 * nothing in the module. What this test does *not* catch on that shared path is a buffer whose
+	 * This reaches the stb_vorbis bridge's *generic* onInit: SoundBuffer opens its decoder with
+	 * ma_decoder_init_vfs(_w), which hands a custom backend abstract read/seek callbacks just as
+	 * the resource manager's streaming path does. So this and MusicStreaming.cpp exercise the same
+	 * opener from two directions rather than two different ones (the bridge has no onInitFile). What this test does *not* catch on that shared path is a buffer whose
 	 * lifetime is wrong -- decoding from freed memory usually still yields the right samples --
 	 * which is what VorbisDecoderBufferLifetime.cpp is for. */
 

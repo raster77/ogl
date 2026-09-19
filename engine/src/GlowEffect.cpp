@@ -40,7 +40,13 @@ void main()
  * onto something else. Division by outAlpha un-premultiplies the result, the same reasoning as
  * DropShadowEffect's composite: every texture in this engine carries straight alpha (matching
  * BlendMode::ALPHA -- see CLAUDE.md), so a downstream alpha blend expects that, not a
- * premultiplied color; the max(..., 0.0001) only guards the fully-transparent case from a 0/0. */
+ * premultiplied color; the max(..., 0.0001) only guards the fully-transparent case from a 0/0.
+ *
+ * v_TexCoord is laid out for u_Texture, which is always glowTarget -- a RenderTexture, so drawQuad
+ * has flipped it (Texture2D::arePixelsFlipped). u_Source only lines up with it when u_Source is
+ * flipped too, which every chain input is but a file-loaded texture handed to run() is not:
+ * u_FlipSourceY mirrors the lookup for that case, or the source would be composited upside down
+ * against its own halo. */
 static const char* COMPOSITE_FRAGMENT_SOURCE = R"(
 #version 330 core
 
@@ -51,12 +57,14 @@ in vec2 v_TexCoord;
 
 uniform sampler2D u_Texture;
 uniform sampler2D u_Source;
+uniform bool u_FlipSourceY;
 uniform float u_Intensity;
 
 void main()
 {
+	vec2 sourceCoord = u_FlipSourceY ? vec2(v_TexCoord.x, 1.0 - v_TexCoord.y) : v_TexCoord;
 	vec4 glow = texture(u_Texture, v_TexCoord);
-	vec4 source = texture(u_Source, v_TexCoord);
+	vec4 source = texture(u_Source, sourceCoord);
 
 	vec3 added = glow.rgb * glow.a * u_Intensity;
 	float outAlpha = clamp(source.a + glow.a * u_Intensity, 0.0, 1.0);
@@ -147,6 +155,8 @@ void GlowEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D>& sou
 	window.setRenderTarget(destination);
 	source->bind(1);
 	compositeShader->setInt("u_Source", 1);
+	compositeShader->setInt("u_FlipSourceY",
+			source->arePixelsFlipped() != glowTarget->getTexture()->arePixelsFlipped() ? 1 : 0);
 	compositeShader->setFloat("u_Intensity", intensity);
 	window.drawQuad(Mat4::identity(), size, Color::WHITE, glowTarget->getTexture(), compositeShader,
 			BlendMode::NONE);

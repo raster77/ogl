@@ -29,6 +29,40 @@ public:
 	 */
 	PrimitiveCache() = default;
 
+	/**
+	 * @brief Copying yields an *empty* cache, not a second handle on the source's GPU buffer.
+	 *
+	 * The buffers are held by `shared_ptr`, so a memberwise copy would leave both caches writing
+	 * into one VBO: the copy's rebuild would overwrite the geometry the original still draws,
+	 * since the original has no reason to rebuild itself. An empty copy (`hasData == false`) is
+	 * rebuilt on its first draw instead, into a buffer of its own.
+	 */
+	PrimitiveCache(const PrimitiveCache&) {
+	}
+
+	/**
+	 * @brief Resets this cache to empty rather than sharing the source's GPU buffer; see the copy
+	 * constructor.
+	 *
+	 * @return This cache.
+	 */
+	PrimitiveCache& operator=(const PrimitiveCache&) {
+		*this = PrimitiveCache();
+		return *this;
+	}
+
+	/**
+	 * @brief Moves the GPU buffer across, leaving nothing shared behind.
+	 */
+	PrimitiveCache(PrimitiveCache&&) = default;
+
+	/**
+	 * @brief Moves the GPU buffer across, leaving nothing shared behind.
+	 *
+	 * @return This cache.
+	 */
+	PrimitiveCache& operator=(PrimitiveCache&&) = default;
+
 private:
 	friend class RenderWindow;
 
@@ -39,6 +73,7 @@ private:
 	Mat4 lastTransform = Mat4::identity();
 	std::size_t lastVertexCount = 0;
 	bool lastHasTexture = false;
+	bool lastPixelsFlipped = false;
 	bool hasData = false;
 
 	float minX = 0.0f;

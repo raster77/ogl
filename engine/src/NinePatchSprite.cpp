@@ -10,9 +10,7 @@ namespace gl2d {
 namespace {
 
 IntRect wholeTextureRect(const std::shared_ptr<Texture2D>& texture) {
-	return texture ? IntRect(0, 0, static_cast<int32_t>(texture->getWidth()),
-					static_cast<int32_t>(texture->getHeight()))
-			: IntRect();
+	return texture ? texture->getBounds() : IntRect();
 }
 
 Vec2 rectSize(const IntRect& rect) {
@@ -21,6 +19,18 @@ Vec2 rectSize(const IntRect& rect) {
 
 int32_t clampNonNegative(int32_t value) {
 	return value < 0 ? 0 : value;
+}
+
+/* Scales two opposite insets down proportionally when they add up to more than the span between
+ * them, so they meet instead of overlapping -- the same clamp real 9-slice implementations apply. */
+void shrinkInsetsToFit(float& first, float& second, float span) {
+	if (first + second > span && first + second > 0.0f) {
+		first *= span / (first + second);
+		/* Derived rather than scaled too, so that span - first - second -- the middle cell's size,
+		 * as draw() computes it -- lands on exactly 0 instead of a rounding-error sliver that would
+		 * stretch one column of border texels across the whole middle. */
+		second = span - first;
+	}
 }
 
 } /* namespace */
@@ -95,7 +105,7 @@ FloatRect NinePatchSprite::getGlobalBounds() const {
 	Vec2 boundsMin, boundsMax;
 	transformAabb(getGlobalTransform(), Vec2(0.0f, 0.0f), size, boundsMin, boundsMax);
 
-	return FloatRect(boundsMin.x, boundsMin.y, boundsMax.x - boundsMin.x, boundsMax.y - boundsMin.y);
+	return FloatRect::fromMinMax(boundsMin, boundsMax);
 }
 
 void NinePatchSprite::setColor(const Color& newColor) {
@@ -117,38 +127,34 @@ void NinePatchSprite::draw(RenderWindow& target, const RenderStates& states) con
 		return;
 	}
 
-	/* Corners keep their source texel size in the destination too; if the requested size is smaller
-	 * than the border sum on an axis, scale both insets on that axis down proportionally rather than
-	 * letting them overlap -- the same clamp real 9-slice implementations apply. */
-	float left = static_cast<float>(borderLeft);
-	float top = static_cast<float>(borderTop);
-	float right = static_cast<float>(borderRight);
-	float bottom = static_cast<float>(borderBottom);
+	/* Source insets first, against textureRect: setBorder can't clamp them there, since the rect can
+	 * change afterwards. Left alone, a border sum wider than the rect makes srcX[2] negative, and the
+	 * right column samples *left* of textureRect -- the neighboring frame, in an atlas. */
+	float srcLeft = static_cast<float>(borderLeft);
+	float srcTop = static_cast<float>(borderTop);
+	float srcRight = static_cast<float>(borderRight);
+	float srcBottom = static_cast<float>(borderBottom);
+	shrinkInsetsToFit(srcLeft, srcRight, rectWidth);
+	shrinkInsetsToFit(srcTop, srcBottom, rectHeight);
 
-	if (left + right > size.x && left + right > 0.0f) {
-		float scale = size.x / (left + right);
-		left *= scale;
-		right *= scale;
-	}
-	if (top + bottom > size.y && top + bottom > 0.0f) {
-		float scale = size.y / (top + bottom);
-		top *= scale;
-		bottom *= scale;
-	}
+	/* Corners keep their source texel size in the destination too; if the requested size is smaller
+	 * than the border sum on an axis, both insets on that axis shrink the same way again. */
+	float left = srcLeft;
+	float top = srcTop;
+	float right = srcRight;
+	float bottom = srcBottom;
+	shrinkInsetsToFit(left, right, size.x);
+	shrinkInsetsToFit(top, bottom, size.y);
 
 	std::array<float, 3> destX = { 0.0f, left, size.x - right };
 	std::array<float, 3> destWidth = { left, size.x - left - right, right };
 	std::array<float, 3> destY = { 0.0f, top, size.y - bottom };
 	std::array<float, 3> destHeight = { top, size.y - top - bottom, bottom };
 
-	std::array<float, 3> srcX = { 0.0f, static_cast<float>(borderLeft), rectWidth - static_cast<float>(borderRight) };
-	std::array<float, 3> srcWidth = { static_cast<float>(borderLeft),
-			rectWidth - static_cast<float>(borderLeft) - static_cast<float>(borderRight),
-			static_cast<float>(borderRight) };
-	std::array<float, 3> srcY = { 0.0f, static_cast<float>(borderTop), rectHeight - static_cast<float>(borderBottom) };
-	std::array<float, 3> srcHeight = { static_cast<float>(borderTop),
-			rectHeight - static_cast<float>(borderTop) - static_cast<float>(borderBottom),
-			static_cast<float>(borderBottom) };
+	std::array<float, 3> srcX = { 0.0f, srcLeft, rectWidth - srcRight };
+	std::array<float, 3> srcWidth = { srcLeft, rectWidth - srcLeft - srcRight, srcRight };
+	std::array<float, 3> srcY = { 0.0f, srcTop, rectHeight - srcBottom };
+	std::array<float, 3> srcHeight = { srcTop, rectHeight - srcTop - srcBottom, srcBottom };
 
 	float textureWidth = static_cast<float>(texture->getWidth());
 	float textureHeight = static_cast<float>(texture->getHeight());

@@ -8,7 +8,7 @@
 namespace gl2d {
 
 /**
- * @brief A stopwatch for measuring elapsed time, in the style of SFML's `sf::Clock`.
+ * @brief A stopwatch for measuring elapsed time.
  *
  * Backed by `std::chrono::steady_clock` rather than `glfwGetTime()`: a `Clock` then has no
  * dependency on GLFW being initialized, so it stays valid whether it is used before a

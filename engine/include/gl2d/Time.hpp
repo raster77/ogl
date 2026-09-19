@@ -7,7 +7,7 @@
 namespace gl2d {
 
 /**
- * @brief A time interval, in the style of SFML's `sf::Time`.
+ * @brief A time interval.
  *
  * Stored internally as whole microseconds so repeated round-trips between units don't accumulate
  * floating-point drift; `asSeconds`/`asMilliseconds`/`asMicroseconds` convert out to whichever

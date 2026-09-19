@@ -179,8 +179,8 @@ int main() {
 	glFinish();
 
 	std::printf("White text over a blue background, scanned over its whole bounding box:\n");
-	gl2d::Vec2 textBounds = text.getLocalBounds();
-	gl2d::Vec2 sdfBounds = sdfText.getLocalBounds();
+	gl2d::Vec2 textBounds = text.getLocalBounds().getSize();
+	gl2d::Vec2 sdfBounds = sdfText.getLocalBounds().getSize();
 
 	BoxScan textScan = scanBox(10, 10, static_cast<int>(textBounds.x), static_cast<int>(textBounds.y));
 	BoxScan sdfScan = scanBox(10, 100, static_cast<int>(sdfBounds.x), static_cast<int>(sdfBounds.y));

@@ -93,7 +93,9 @@ const Transformable* Transformable::getParent() const {
 }
 
 Mat4 Transformable::getGlobalTransform() const {
-	return parent ? parent->getGlobalTransform() * getTransform() : getTransform();
+	/* multiplyAffine2D rather than operator*: every matrix in the chain is built by getTransform, so
+	 * the product only moves six values -- twelve multiplications per ancestor instead of sixty-four. */
+	return parent ? parent->getGlobalTransform().multiplyAffine2D(getTransform()) : getTransform();
 }
 
 } /* namespace gl2d */

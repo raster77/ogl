@@ -35,9 +35,12 @@ class RenderWindow;
  * scene target. Like every `RenderTexture`, they belong to the window's GL context: declare a chain
  * *after* the `RenderWindow` it draws into, so it is destroyed first.
  *
- * A scissor rectangle set on `window` (`RenderWindow::setScissor`) stays active across every target
- * switch a chain performs, the same as any other render target switch -- call `window.resetScissor()`
- * before `chain.display()` if that is not intended.
+ * A scissor rectangle set on `window` (`RenderWindow::setScissor`) applies to the scene drawn between
+ * `clear()` and `display()`, like any other draw into the scene target. `display()` suspends it for
+ * the effect passes and the final blit -- an effect works on whole images, and a rectangle meant for
+ * the scene has no meaning against a ping-pong target -- and restores it afterwards, for whatever is
+ * drawn on top. An exact-shape `Canvas::clip()` left active on the scene is likewise confined to the
+ * scene target (see `RenderWindow::endClipMaskBuild`).
  */
 class PostProcessChain {
 public:
@@ -94,8 +97,9 @@ public:
 	/**
 	 * @brief Runs every effect in order, then draws the result into the window.
 	 *
-	 * Restores the window's active view afterwards; does not present -- call `window.display()` as
-	 * usual, after any unprocessed overlay (HUD, debug text) you want on top.
+	 * Restores the window's active view and scissor rectangle afterwards (both are suspended while the
+	 * effects and the blit run); does not present -- call `window.display()` as usual, after any
+	 * unprocessed overlay (HUD, debug text) you want on top.
 	 */
 	void display();
 

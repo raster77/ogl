@@ -47,7 +47,13 @@ void main()
  * own glow, so the scene term would silently add the glow to itself a second time instead of
  * dropping out. Weighting it to 0 (and pointing u_Scene at unit 0, so it can never keep the
  * unit an earlier call gave it and sample a stale texture) makes the absence explicit. The
- * alpha follows the same switch: the scene's where there is a scene, opaque where there isn't. */
+ * alpha follows the same switch: the scene's where there is a scene, opaque where there isn't.
+ *
+ * v_TexCoord is laid out for u_Texture, which is always glowTarget -- a RenderTexture, so drawQuad
+ * has flipped it (Texture2D::arePixelsFlipped). u_Scene only lines up with it when the scene is
+ * flipped too, which a chain's scene always is but a file-loaded texture handed to run() is not:
+ * u_FlipSceneY mirrors the lookup for that case, or the scene would be composited upside down
+ * against its own glow. */
 static const char* COMPOSITE_FRAGMENT_SOURCE = R"(
 #version 330 core
 
@@ -58,12 +64,14 @@ in vec2 v_TexCoord;
 
 uniform sampler2D u_Texture;
 uniform sampler2D u_Scene;
+uniform bool u_FlipSceneY;
 uniform float u_Intensity;
 uniform float u_SceneWeight;
 
 void main()
 {
-	vec4 scene = texture(u_Scene, v_TexCoord);
+	vec2 sceneCoord = u_FlipSceneY ? vec2(v_TexCoord.x, 1.0 - v_TexCoord.y) : v_TexCoord;
+	vec4 scene = texture(u_Scene, sceneCoord);
 	vec3 glow = texture(u_Texture, v_TexCoord).rgb;
 
 	vec3 color = scene.rgb * u_SceneWeight + glow * u_Intensity;
@@ -158,7 +166,10 @@ void BloomEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D>& so
 
 	/* Bright-pass straight into the downscaled target: the quad covers glowTarget's own default
 	 * view, and the minification is the texture unit's GL_LINEAR filtering doing a box-ish
-	 * downsample for free. Good enough here because everything it produces is about to be blurred. */
+	 * downsample for free. Good enough here because everything it produces is about to be blurred --
+	 * but only an exact box up to downscale 2: past it, the 2x2 bilinear footprint skips texels, and a
+	 * highlight narrower than the gap can flicker in and out under motion (documented on
+	 * setDownscale rather than clamped, since it is a quality/cost trade-off, not a bug). */
 	brightPassShader->setFloat("u_Threshold", threshold);
 	window.setRenderTarget(*glowTarget);
 	window.drawQuad(Mat4::identity(), glowSize, Color::WHITE, source, brightPassShader, BlendMode::NONE);
@@ -182,6 +193,8 @@ void BloomEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D>& so
 	if (scene) {
 		scene->bind(1);
 		compositeShader->setInt("u_Scene", 1);
+		compositeShader->setInt("u_FlipSceneY",
+				scene->arePixelsFlipped() != glowTarget->getTexture()->arePixelsFlipped() ? 1 : 0);
 		compositeShader->setFloat("u_SceneWeight", 1.0f);
 	} else {
 		/* Unit 0 rather than left alone: a sampler keeps whatever unit an earlier run gave it, and
@@ -189,6 +202,7 @@ void BloomEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D>& so
 		 * u_SceneWeight is what actually drops the term; this just keeps the sampler off a stale
 		 * unit, the same defense ShaderEffect::apply applies to an input that went invalid. */
 		compositeShader->setInt("u_Scene", 0);
+		compositeShader->setInt("u_FlipSceneY", 0);
 		compositeShader->setFloat("u_SceneWeight", 0.0f);
 	}
 

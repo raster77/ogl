@@ -2668,7 +2668,10 @@ bool Canvas::isPointInStrokeSubpaths(const std::vector<Subpath>& pathSubpaths, f
 }
 
 void Canvas::drawImage(const std::shared_ptr<Texture2D>& texture, float dx, float dy) {
-	if (!texture) {
+	/* isValid() too, in all three overloads: drawQuad falls back to the white texture for an
+	 * invalid one, so the sized overloads would otherwise paint a white rectangle where this one,
+	 * sized from the texture's 0x0, would paint nothing. */
+	if (!texture || !texture->isValid()) {
 		return;
 	}
 
@@ -2678,7 +2681,7 @@ void Canvas::drawImage(const std::shared_ptr<Texture2D>& texture, float dx, floa
 
 void Canvas::drawImage(const std::shared_ptr<Texture2D>& texture, float dx, float dy, float dWidth,
 		float dHeight) {
-	if (!texture) {
+	if (!texture || !texture->isValid()) {
 		return;
 	}
 
@@ -2693,7 +2696,7 @@ void Canvas::drawImage(const std::shared_ptr<Texture2D>& texture, float dx, floa
 
 void Canvas::drawImage(const std::shared_ptr<Texture2D>& texture, float sx, float sy, float sWidth,
 		float sHeight, float dx, float dy, float dWidth, float dHeight) {
-	if (!texture) {
+	if (!texture || !texture->isValid()) {
 		return;
 	}
 

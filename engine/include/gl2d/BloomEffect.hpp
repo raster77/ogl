@@ -111,6 +111,12 @@ public:
 	 * cheaper and progressively blockier at the point where the glow is upscaled back onto the
 	 * scene, though a blurred glow tolerates far more of that than a sharp image would.
 	 *
+	 * Above 2, small highlights may flicker under motion. The bright-pass downsamples with nothing
+	 * but the texture unit's bilinear filtering, which averages the 2x2 texels nearest each glow
+	 * texel's center: that covers every source texel at 2, but at 3 and above it skips some, so a
+	 * bright element a texel or two wide can land between samples and vanish from the glow, then
+	 * reappear as it moves a sub-pixel further. Large or soft light sources are unaffected.
+	 *
 	 * Changing this re-allocates the glow target on the next run. It does *not* change how wide
 	 * the glow looks: `setBlurRadius` is expressed in destination texels and divided by this
 	 * factor on the way to the blur.
@@ -130,6 +136,10 @@ public:
 	 * @brief Runs bright-pass, blur and composite directly, without a `PostProcessChain`.
 	 *
 	 * See this class's documentation for why this exists alongside the protected `apply`.
+	 *
+	 * `source` and `scene` may each be any texture, a `RenderTexture`'s or one loaded from a file,
+	 * and need not match: each one's `Texture2D::arePixelsFlipped` is honored on its own, so the
+	 * glow and the scene it lands on stay aligned and upright either way.
 	 *
 	 * @param window Window to draw the passes through.
 	 * @param source Texture the bright-pass reads.

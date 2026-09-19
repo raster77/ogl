@@ -1,8 +1,10 @@
-#include "gl2d/StbVorbisDecodingBackend.hpp"
+#include "StbVorbisDecodingBackend.hpp"
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <thread>
 #include <vector>
 
@@ -16,15 +18,17 @@ int main() {
 	/*
 	 * No AudioEngine needed: this drives the decoding backend directly. Never skips.
 	 *
-	 * Opened through onInitFile, which is the one opener nothing in the module actually reaches
-	 * (both Music and SoundBuffer land on the generic onInit -- see StbVorbisDecodingBackend.hpp),
-	 * purely because it is the shortest way to get a data source here. What is under test is the
-	 * shared ma_data_source vtable every opener hands back, and stbVorbisRead in particular;
+	 * Opened through onInitMemory, purely because it is the shortest way to get a data source here
+	 * (the bytes must outlive it, hence a vector living to the end of main). What is under test is
+	 * the shared ma_data_source vtable every opener hands back, and stbVorbisRead in particular;
 	 * VorbisDecoderBufferLifetime.cpp is the test that exercises the production opener.
 	 */
+	std::ifstream file("assets/test-tone.ogg", std::ios::binary);
+	const std::vector<unsigned char> fileBytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
 	ma_data_source* source = nullptr;
-	ma_result result = gl2d::stbVorbisDecodingBackendVTable.onInitFile(nullptr,
-			"assets/test-tone.ogg", nullptr, nullptr, &source);
+	ma_result result = fileBytes.empty() ? MA_DOES_NOT_EXIST
+			: gl2d::stbVorbisDecodingBackendVTable.onInitMemory(nullptr, fileBytes.data(), fileBytes.size(), nullptr,
+					nullptr, &source);
 	if (result != MA_SUCCESS) {
 		std::printf("SKIP: assets/test-tone.ogg could not be opened (run from the repository root)\n");
 		return 77;

@@ -99,6 +99,10 @@ public:
 	 *
 	 * See this class's documentation for why this exists alongside the protected `apply`.
 	 *
+	 * `source` may be any texture, a `RenderTexture`'s or one loaded from a file: its
+	 * `Texture2D::arePixelsFlipped` is honored when compositing it back over its halo, so it stays
+	 * upright either way.
+	 *
 	 * @param window Window to draw the passes through.
 	 * @param source Texture to derive a halo from and composite back over it.
 	 * @param destination Render texture the composited result is written into.

@@ -1,6 +1,8 @@
 #ifndef TEXTURE_HPP_
 #define TEXTURE_HPP_
 
+#include "gl2d/Rect.hpp"
+
 #include <cstdint>
 #include <string>
 
@@ -51,7 +53,7 @@ public:
 	 * RGB(A) ones. On failure -- unreadable file, or an unsupported channel count -- an error is logged
 	 * to `std::cerr` and the texture is left invalid (renderer id 0).
 	 *
-	 * @param path Path to the image file.
+	 * @param path Path to the image file, UTF-8 encoded (also on Windows).
 	 */
 	explicit Texture2D(const std::string& path);
 
@@ -109,6 +111,15 @@ public:
 	 * @return Height, in texels.
 	 */
 	uint32_t getHeight() const;
+
+	/**
+	 * @brief Gets the rectangle covering this whole texture, in texels.
+	 *
+	 * What `Sprite` and `NinePatchSprite` reset their texture rect to when given a new texture.
+	 *
+	 * @return `IntRect(0, 0, getWidth(), getHeight())`.
+	 */
+	IntRect getBounds() const;
 
 	/**
 	 * @brief Gets this texture's pixel format.

@@ -55,13 +55,13 @@ int main() {
 
 	gl2d::Text signText(font, "GL2D", 140.0f);
 	signText.setColor(gl2d::Color::WHITE);
-	gl2d::Vec2 signBounds = signText.getLocalBounds();
+	gl2d::Vec2 signBounds = signText.getLocalBounds().getSize();
 	signText.setOrigin(signBounds * 0.5f);
 	signText.setPosition(center + gl2d::Vec2(0.0f, -80.0f));
 
 	gl2d::Text captionText(font, "additive halo from a single source's alpha", 22.0f);
 	captionText.setColor(gl2d::Color::WHITE);
-	gl2d::Vec2 captionBounds = captionText.getLocalBounds();
+	gl2d::Vec2 captionBounds = captionText.getLocalBounds().getSize();
 	captionText.setOrigin(captionBounds * 0.5f);
 	captionText.setPosition(center + gl2d::Vec2(0.0f, 10.0f));
 

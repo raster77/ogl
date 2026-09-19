@@ -56,7 +56,7 @@ struct Button {
 			box(size), label(font, text, textSize) {
 		box.setPosition(position);
 		box.setColor(BUTTON_IDLE);
-		label.setOrigin(label.getLocalBounds() * 0.5f);
+		label.setOrigin(label.getLocalBounds().getSize() * 0.5f);
 		label.setPosition(position + size * 0.5f);
 	}
 
@@ -172,10 +172,10 @@ struct Dropdown {
 		box.setColor(BUTTON_IDLE);
 		box.setOutlineColor(TEXT_WARN);
 
-		label.setOrigin(gl2d::Vec2(0.0f, label.getLocalBounds().y * 0.5f));
+		label.setOrigin(gl2d::Vec2(0.0f, label.getLocalBounds().height * 0.5f));
 		label.setPosition(position + gl2d::Vec2(16.0f, size.y * 0.5f));
 
-		arrow.setOrigin(gl2d::Vec2(arrow.getLocalBounds().x, arrow.getLocalBounds().y * 0.5f));
+		arrow.setOrigin(gl2d::Vec2(arrow.getLocalBounds().width, arrow.getLocalBounds().height * 0.5f));
 		arrow.setPosition(position + gl2d::Vec2(size.x - 16.0f, size.y * 0.5f));
 
 		std::size_t fitting = static_cast<std::size_t>(listHeight / (OPTION_HEIGHT + OPTION_GAP));
@@ -247,7 +247,7 @@ struct Dropdown {
 					changed = (i != index);
 					index = i;
 					label.setString(labels[i]);
-					label.setOrigin(gl2d::Vec2(0.0f, label.getLocalBounds().y * 0.5f));
+					label.setOrigin(gl2d::Vec2(0.0f, label.getLocalBounds().height * 0.5f));
 					break;
 				}
 			}
@@ -469,7 +469,7 @@ int main() {
 		loopButton.setHovered(loopButton.contains(mouse));
 		loopButton.box.setColor(music->isLooping() ? BUTTON_ACTIVE : (loopButton.contains(mouse) ? BUTTON_HOVER : BUTTON_IDLE));
 		loopButton.label.setString(music->isLooping() ? "Loop: On" : "Loop: Off");
-		loopButton.label.setOrigin(loopButton.label.getLocalBounds() * 0.5f);
+		loopButton.label.setOrigin(loopButton.label.getLocalBounds().getSize() * 0.5f);
 
 		gl2d::Time duration = music->getDuration();
 		gl2d::Time offset = music->getPlayingOffset();

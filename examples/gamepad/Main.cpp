@@ -160,7 +160,7 @@ int main() {
 	std::array<gl2d::Text, BUTTONS.size()> cellLabels = [&font] {
 		auto build = [&font](std::size_t index) {
 			gl2d::Text label(font, BUTTONS[index].label, 18.0f);
-			label.setOrigin(label.getLocalBounds() * 0.5f);
+			label.setOrigin(label.getLocalBounds().getSize() * 0.5f);
 			label.setPosition(cellPosition(index) + CELL_SIZE * 0.5f);
 			return label;
 		};
@@ -208,12 +208,12 @@ int main() {
 	rightTriggerFill.setColor(gl2d::Color(230, 120, 60));
 
 	gl2d::Text leftTriggerLabel(font, "LT", 16.0f);
-	leftTriggerLabel.setOrigin(leftTriggerLabel.getLocalBounds() * 0.5f);
+	leftTriggerLabel.setOrigin(leftTriggerLabel.getLocalBounds().getSize() * 0.5f);
 	leftTriggerLabel.setPosition(gl2d::Vec2(LEFT_TRIGGER_X + TRIGGER_WIDTH * 0.5f, TRIGGER_TOP + TRIGGER_HEIGHT + 16.0f));
 	leftTriggerLabel.setColor(gl2d::Color(190, 190, 200));
 
 	gl2d::Text rightTriggerLabel(font, "RT", 16.0f);
-	rightTriggerLabel.setOrigin(rightTriggerLabel.getLocalBounds() * 0.5f);
+	rightTriggerLabel.setOrigin(rightTriggerLabel.getLocalBounds().getSize() * 0.5f);
 	rightTriggerLabel.setPosition(gl2d::Vec2(RIGHT_TRIGGER_X + TRIGGER_WIDTH * 0.5f, TRIGGER_TOP + TRIGGER_HEIGHT + 16.0f));
 	rightTriggerLabel.setColor(gl2d::Color(190, 190, 200));
 

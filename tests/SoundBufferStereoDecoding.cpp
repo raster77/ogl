@@ -1,5 +1,5 @@
 #include "gl2d/SoundBuffer.hpp"
-#include "gl2d/StbVorbisDecodingBackend.hpp"
+#include "StbVorbisDecodingBackend.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>

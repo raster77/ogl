@@ -80,7 +80,7 @@ void ShaderEffect::apply(const PostProcessContext& context) {
 		/* setInput never stores a null texture (an empty pointer removes the entry instead), but its
 		 * underlying allocation can still have failed -- bind(unit) on that binds id 0, which samples
 		 * the GL-default incomplete texture rather than falling back to white like every other draw
-		 * path in the engine (resolveTextureSlot, bindCustomShaderForImmediateDraw). */
+		 * path in the engine (resolveTextureSlot, bindCustomShader). */
 		if (!input.second->isValid()) {
 			std::cerr << "[gl2d] ShaderEffect::apply: input \"" << input.first
 					<< "\" is not a valid texture; skipped" << std::endl;

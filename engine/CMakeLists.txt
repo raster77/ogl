@@ -13,8 +13,10 @@ add_library(engine STATIC
     src/DropShadowEffect.cpp
     src/Easing.cpp
     src/Font.cpp
+    src/FontFile.cpp
     src/Gamepad.cpp
     src/GlowEffect.cpp
+    src/GlyphShelfPacker.cpp
     src/ImageData.cpp
     src/ImGuiLayer.cpp
     src/Keyboard.cpp

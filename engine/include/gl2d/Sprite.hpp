@@ -12,7 +12,7 @@
 namespace gl2d {
 
 /**
- * @brief A textured quad, in the style of SFML's `sf::Sprite`.
+ * @brief A textured quad.
  *
  * Its local size matches its texture rectangle's size in texels (the whole texture by default, see
  * `setTextureRect`); combine with `Transformable::setScale` to resize it, and
@@ -54,8 +54,7 @@ public:
 	 *
 	 * Lets a sprite show one frame of a spritesheet/atlas instead of the whole texture -- pass a
 	 * different rectangle each frame to animate. A negative width or height flips the sprite along
-	 * that axis while keeping its local bounding box positive-sized, the same trick `sf::IntRect`
-	 * supports in SFML.
+	 * that axis while keeping its local bounding box positive-sized.
 	 *
 	 * @param rect Sub-rectangle to sample, in texels.
 	 */

@@ -65,7 +65,7 @@ void PostProcessChain::resize(uint32_t newWidth, uint32_t newHeight) {
 	View viewToRestore = previousView;
 
 	/* Draining whatever is pending into the old target here, right before it is replaced, matters if
-	 * resize() runs mid-frame (code-review-before-commit.md, section 1.1): deleting sceneTarget's
+	 * resize() runs mid-frame (tests/PostProcessMidFrameMutation.cpp): deleting sceneTarget's
 	 * framebuffer while it is the one GL has bound implicitly rebinds the window's default framebuffer
 	 * underneath RenderWindow's own bookkeeping (activeRenderView is left pointing at the just-freed
 	 * target). Left alone, the next flush point -- typically display()'s -- would silently push
@@ -118,6 +118,13 @@ void PostProcessChain::display() {
 	 * i.e. that clear() was called this frame -- the same contract RenderWindow::display(target) has. */
 	window.display(*sceneTarget);
 
+	/* A scissor rectangle left on by the scene (a Canvas::clip() not yet restored, or a direct
+	 * setScissor) would otherwise carry into every pass and the blit -- bindRenderTarget re-applies it
+	 * on each switch -- and crop the whole processed image to it. Restored after the blit, like the
+	 * view, for whatever is drawn on top. */
+	std::optional<IntRect> callerScissor = window.getScissor();
+	window.resetScissor();
+
 	std::shared_ptr<Texture2D> source = sceneTarget->getTexture();
 	uint32_t destinationIndex = 0;
 
@@ -162,6 +169,10 @@ void PostProcessChain::display() {
 	/* Flushes the blit under the default view (setView flushes *before* assigning), then hands the
 	 * caller's camera back for whatever is drawn on top. */
 	window.setView(callerView);
+
+	if (callerScissor) {
+		window.setScissor(*callerScissor);
+	}
 }
 
 void PostProcessChain::setView(const View& view) {

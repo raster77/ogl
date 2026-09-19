@@ -6,8 +6,7 @@
 namespace gl2d {
 
 /**
- * @brief Decorates a drawable with position/rotation/scale/origin state, in the style of SFML's
- * `sf::Transformable`.
+ * @brief Decorates a drawable with position/rotation/scale/origin state.
  *
  * Meant to be inherited by drawable shapes (`RectangleShape`, `Sprite`, `CircleShape`, ...) alongside
  * `Drawable`.
@@ -117,8 +116,13 @@ public:
 	 *
 	 * Non-owning, in keeping with `gl2d` having no scene graph: the caller still owns both objects and
 	 * their render loop, this only records which one's transform the other builds on. The parent must
-	 * outlive this object, or be cleared with `setParent(nullptr)` first -- nothing here checks for a
-	 * dangling pointer. Passing `nullptr` (the default) detaches from any current parent.
+	 * be neither destroyed nor *moved* while this object points to it, or be cleared with
+	 * `setParent(nullptr)` first -- nothing here checks for a dangling pointer. Moving is the easy one
+	 * to miss: a `std::vector<RectangleShape>` that reallocates on `push_back` moves every element,
+	 * leaving each child's `parent` pointing at freed memory. Keep parents in a container that never
+	 * relocates its elements (`std::deque` grown only at its ends, `std::list`, a
+	 * `std::vector<std::unique_ptr<...>>`), or reserve the vector's final size before taking any
+	 * pointer. Passing `nullptr` (the default) detaches from any current parent.
 	 *
 	 * A parent that would create a cycle -- this object itself, or any object that already has this
 	 * one among its ancestors -- is refused: the call logs to `std::cerr` and leaves the current parent

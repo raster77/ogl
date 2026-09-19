@@ -32,9 +32,10 @@ class Texture2D;
  * `offset` is expressed in the screen-space convention a drop shadow is normally described in
  * (`+x` right, `+y` down -- e.g. CSS's `drop-shadow(dx dy blur color)`), even though a
  * `RenderTexture`-backed pass's `v_TexCoord.y` grows *upward* (the opposite -- see `ShaderEffect`)
- * : the silhouette shader flips the sign of the Y component when converting to a texture-coordinate
- * sampling offset, so callers of this class never need to think about that convention. See the
- * comment on `SILHOUETTE_FRAGMENT_SOURCE` in `DropShadowEffect.cpp` for the derivation.
+ * : `run()` flips the sign of the Y component when converting to a texture-coordinate sampling
+ * offset for such a source (and leaves it alone for a file-loaded one), so callers of this class
+ * never need to think about that convention. See the comment in `DropShadowEffect::run` for the
+ * derivation.
  *
  * `apply()` is a one-line delegation to the public `run()`, for the same reason `BlurEffect` and
  * `BloomEffect` both have one: `PostProcessEffect::apply`'s `protected` access, `friend`ed only to
@@ -107,6 +108,11 @@ public:
 	 * @brief Runs the silhouette, blur and composite passes directly, without a `PostProcessChain`.
 	 *
 	 * See this class's documentation for why this exists alongside the protected `apply`.
+	 *
+	 * `source` may be any texture, a `RenderTexture`'s or one loaded from a file: its
+	 * `Texture2D::arePixelsFlipped` is honored both when offsetting the silhouette and when
+	 * compositing it back, so the shadow falls on the same side and the source stays upright either
+	 * way.
 	 *
 	 * @param window Window to draw the passes through.
 	 * @param source Texture to cast a shadow from and composite back over it.

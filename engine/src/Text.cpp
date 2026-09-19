@@ -55,9 +55,9 @@ const Color& Text::getColor() const {
 	return color;
 }
 
-Vec2 Text::getLocalBounds() const {
+FloatRect Text::getLocalBounds() const {
 	if (!font || !font->isValid() || string.empty()) {
-		return Vec2();
+		return FloatRect();
 	}
 
 	float scale = characterSize / Font::BAKED_PIXEL_HEIGHT;
@@ -83,7 +83,17 @@ Vec2 Text::getLocalBounds() const {
 		maxX = std::max(maxX, penX);
 	}
 
-	return Vec2(maxX, maxY);
+	return FloatRect(0.0f, 0.0f, maxX, maxY);
+}
+
+FloatRect Text::getGlobalBounds() const {
+	FloatRect local = getLocalBounds();
+
+	Vec2 boundsMin, boundsMax;
+	transformAabb(getGlobalTransform(), local.getPosition(), local.getPosition() + local.getSize(), boundsMin,
+			boundsMax);
+
+	return FloatRect::fromMinMax(boundsMin, boundsMax);
 }
 
 void Text::draw(RenderWindow& target, const RenderStates& states) const {

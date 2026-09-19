@@ -12,17 +12,15 @@
 namespace gl2d {
 
 /**
- * @brief How consecutive vertices of a `PrimitiveArray` assemble into shapes, in the style of
- * SFML's `sf::PrimitiveType`.
+ * @brief How consecutive vertices of a `PrimitiveArray` assemble into shapes.
  */
 enum class PrimitiveType {
 	Points, Lines, LineStrip, Triangles, TriangleStrip, TriangleFan
 };
 
 /**
- * @brief A raw, per-vertex-colored set of points/lines/triangles, in the style of SFML's
- * `sf::VertexArray` -- for debug drawing or geometry `RectangleShape`, `Sprite` and `CircleShape`
- * don't cover.
+ * @brief A raw, per-vertex-colored set of points/lines/triangles -- for debug drawing or geometry
+ * `RectangleShape`, `Sprite` and `CircleShape` don't cover.
  *
  * Vertices are given directly rather than derived from a size or radius; `Transformable`'s
  * position/rotation/scale/origin still apply on top, transforming every vertex the same way a

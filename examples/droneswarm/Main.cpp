@@ -453,7 +453,7 @@ int main() {
 	gl2d::Text fpsText(font, "FPS: --", 22.0f);
 	fpsText.setColor(gl2d::Color(205, 205, 215));
 	fpsText.setPosition(
-			gl2d::Vec2(windowSize.x - fpsText.getLocalBounds().x - FPS_TEXT_MARGIN, FPS_TEXT_MARGIN));
+			gl2d::Vec2(windowSize.x - fpsText.getLocalBounds().width - FPS_TEXT_MARGIN, FPS_TEXT_MARGIN));
 
 	gl2d::Clock frameClock;
 	float fpsAccumulator = 0.0f;
@@ -499,7 +499,7 @@ int main() {
 			int fps = static_cast<int>(std::round(static_cast<float>(fpsFrameCount) / fpsAccumulator));
 			fpsText.setString("FPS: " + std::to_string(fps));
 			fpsText.setPosition(
-					gl2d::Vec2(windowSize.x - fpsText.getLocalBounds().x - FPS_TEXT_MARGIN, FPS_TEXT_MARGIN));
+					gl2d::Vec2(windowSize.x - fpsText.getLocalBounds().width - FPS_TEXT_MARGIN, FPS_TEXT_MARGIN));
 
 			fpsAccumulator = 0.0f;
 			fpsFrameCount = 0;

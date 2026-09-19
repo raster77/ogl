@@ -10,18 +10,8 @@
 namespace gl2d {
 
 /* Recolors the source's silhouette to u_ShadowColor (alpha scaled by the source's own alpha) and
- * shifts it by u_Offset, ready to blur.
- *
- * u_Offset arrives in screen-space convention (+x right, +y down -- see DropShadowEffect.hpp), but
- * v_TexCoord.y grows *upward* inside a pass (RenderTexture convention documented on ShaderEffect),
- * the opposite of screen space. Shifting the rendered image down on screen by dy texels means
- * sampling from dy texels *above* the current screen row for every output pixel; converting "dy
- * texels up the screen" into "how far v_TexCoord.y moves" flips the sign, because texcoord Y and
- * screen Y run opposite ways in a pass. The X axis carries no such flip. Net effect: a screen-space
- * offset (dx, dy) becomes the texcoord-space sampling offset (dx, -dy) * u_TexelSize, subtracted
- * from v_TexCoord. Getting this backwards does not fail to compile or obviously misrender -- it
- * just puts the shadow above the source instead of below it (and vice versa) the moment dy != 0,
- * which is exactly the kind of silent bug CLAUDE.md warns a directional pass is prone to. */
+ * shifts it by u_SampleOffset, ready to blur. u_SampleOffset is already in texcoord space: run()
+ * derives it from the screen-space offset, since its Y sign depends on the source (see there). */
 static const char* SILHOUETTE_FRAGMENT_SOURCE = R"(
 #version 330 core
 
@@ -31,14 +21,12 @@ in vec4 v_Color;
 in vec2 v_TexCoord;
 
 uniform sampler2D u_Texture;
-uniform vec2 u_TexelSize;
-uniform vec2 u_Offset;
+uniform vec2 u_SampleOffset;
 uniform vec4 u_ShadowColor;
 
 void main()
 {
-	vec2 sampleOffset = vec2(u_Offset.x, -u_Offset.y) * u_TexelSize;
-	float sourceAlpha = texture(u_Texture, v_TexCoord - sampleOffset).a;
+	float sourceAlpha = texture(u_Texture, v_TexCoord - u_SampleOffset).a;
 	o_Color = vec4(u_ShadowColor.rgb, sourceAlpha * u_ShadowColor.a) * v_Color;
 }
 )";
@@ -49,7 +37,13 @@ void main()
  * doesn't fully cover it, exactly like a CSS drop-shadow rendering behind its element. Division by
  * outAlpha un-premultiplies the result, since neither input is itself premultiplied (every texture
  * in this engine carries straight alpha, matching BlendMode::ALPHA -- see CLAUDE.md); the max(...,
- * 0.0001) only guards the fully-transparent case (both inputs' alpha is 0) from a 0/0. */
+ * 0.0001) only guards the fully-transparent case (both inputs' alpha is 0) from a 0/0.
+ *
+ * v_TexCoord is laid out for u_Texture, which is always shadowTarget -- a RenderTexture, so
+ * drawQuad has flipped it (Texture2D::arePixelsFlipped). u_Source only lines up with it when
+ * u_Source is flipped too, which every chain input is but a file-loaded texture handed to run() is
+ * not: u_FlipSourceY mirrors the lookup for that case, or the source would be composited upside
+ * down against its own shadow. */
 static const char* COMPOSITE_FRAGMENT_SOURCE = R"(
 #version 330 core
 
@@ -60,11 +54,13 @@ in vec2 v_TexCoord;
 
 uniform sampler2D u_Texture;
 uniform sampler2D u_Source;
+uniform bool u_FlipSourceY;
 
 void main()
 {
+	vec2 sourceCoord = u_FlipSourceY ? vec2(v_TexCoord.x, 1.0 - v_TexCoord.y) : v_TexCoord;
 	vec4 shadow = texture(u_Texture, v_TexCoord);
-	vec4 source = texture(u_Source, v_TexCoord);
+	vec4 source = texture(u_Source, sourceCoord);
 
 	float outAlpha = source.a + shadow.a * (1.0 - source.a);
 	vec3 outColor = (source.rgb * source.a + shadow.rgb * shadow.a * (1.0 - source.a))
@@ -142,9 +138,17 @@ void DropShadowEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D
 
 	Vec2 size(static_cast<float>(destination.getWidth()), static_cast<float>(destination.getHeight()));
 
-	silhouetteShader->setFloat2("u_TexelSize",
-			Vec2(1.0f / static_cast<float>(source->getWidth()), 1.0f / static_cast<float>(source->getHeight())));
-	silhouetteShader->setFloat2("u_Offset", offset);
+	/* offset is screen-space (+x right, +y down -- see DropShadowEffect.hpp). Shifting the image down
+	 * on screen by dy texels means sampling dy texels *above* each output pixel, i.e. subtracting the
+	 * offset from v_TexCoord: as is for a file-loaded source, whose texcoord Y grows downward like
+	 * the screen, but with Y negated for a RenderTexture, whose texcoord Y grows *upward* inside a
+	 * pass (drawQuad flips it -- see ShaderEffect). The X axis carries no such flip. Getting this
+	 * backwards does not fail to compile or obviously misrender -- it just puts the shadow above the
+	 * source instead of below it the moment dy != 0, which is exactly the kind of silent bug
+	 * CLAUDE.md warns a directional pass is prone to. */
+	float offsetY = source->arePixelsFlipped() ? -offset.y : offset.y;
+	silhouetteShader->setFloat2("u_SampleOffset",
+			Vec2(offset.x / static_cast<float>(source->getWidth()), offsetY / static_cast<float>(source->getHeight())));
 	silhouetteShader->setFloat4("u_ShadowColor", shadowColor.toVec4());
 	window.setRenderTarget(*shadowTarget);
 	window.drawQuad(Mat4::identity(), size, Color::WHITE, source, silhouetteShader, BlendMode::NONE);
@@ -161,6 +165,8 @@ void DropShadowEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D
 	window.setRenderTarget(destination);
 	source->bind(1);
 	compositeShader->setInt("u_Source", 1);
+	compositeShader->setInt("u_FlipSourceY",
+			source->arePixelsFlipped() != shadowTarget->getTexture()->arePixelsFlipped() ? 1 : 0);
 	window.drawQuad(Mat4::identity(), size, Color::WHITE, shadowTarget->getTexture(), compositeShader,
 			BlendMode::NONE);
 }

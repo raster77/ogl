@@ -10,7 +10,7 @@
 namespace gl2d {
 
 /**
- * @brief Fully-decoded, shareable audio data, in the style of SFML's `sf::SoundBuffer`.
+ * @brief Fully-decoded, shareable audio data.
  *
  * Meant for short sound effects: the whole file is decoded into memory up front (via miniaudio's
  * one-shot decoder, with the stb_vorbis backend installed so `.ogg` decodes the same as
@@ -33,7 +33,7 @@ public:
 	 * Decode errors are logged to `std::cerr` and leave the buffer invalid; callers are expected
 	 * to check `isValid` before constructing a `Sound` from it.
 	 *
-	 * @param path Path to the audio file.
+	 * @param path Path to the audio file, UTF-8 encoded (also on Windows).
 	 */
 	explicit SoundBuffer(const std::string& path);
 

@@ -223,6 +223,10 @@ uint32_t Texture2D::getHeight() const {
 	return height;
 }
 
+IntRect Texture2D::getBounds() const {
+	return IntRect(0, 0, static_cast<int32_t>(width), static_cast<int32_t>(height));
+}
+
 Texture2D::Format Texture2D::getFormat() const {
 	return format;
 }

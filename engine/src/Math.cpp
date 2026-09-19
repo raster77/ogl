@@ -6,8 +6,9 @@ namespace gl2d {
 
 /* Everything else lives in Math.hpp as constexpr: these types sit on the renderer's hot path (four
  * matrix-vector products per quad, one per circle point), where a non-inlinable call per operation
- * costs far more than the arithmetic itself. rotateZ stays here because std::cos/std::sin are not
- * constexpr, and the transform cache in Transformable means it now runs only when a shape moves. */
+ * costs far more than the arithmetic itself. Only the two functions built on a non-constexpr <cmath>
+ * call live here: distance (std::sqrt) and rotateZ (std::cos/std::sin) -- the transform cache in
+ * Transformable means the latter runs only when a shape moves. */
 float distance(const Vec2& a, const Vec2& b) {
 	Vec2 delta = b - a;
 	return std::sqrt(delta.x * delta.x + delta.y * delta.y);

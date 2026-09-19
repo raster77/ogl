@@ -14,9 +14,9 @@
 namespace gl2d {
 
 /**
- * @brief A filled, solid-color convex polygon of caller-defined point count, in the style of
- * SFML's `sf::ConvexShape` -- the general-purpose shape `RectangleShape`/`CircleShape` don't cover
- * (a triangle, a hexagon, or any other convex polygon).
+ * @brief A filled, solid-color convex polygon of caller-defined point count -- the general-purpose
+ * shape `RectangleShape`/`CircleShape` don't cover (a triangle, a hexagon, or any other convex
+ * polygon).
  *
  * Points are local coordinates, listed in order around the polygon's boundary (clockwise or
  * counter-clockwise, either is fine as long as it's consistent) -- typically all placed directly

@@ -66,7 +66,7 @@ int main() {
 	gl2d::Text fpsText(fluctuationFont, "FPS: --", 24.0f);
 	fpsText.setColor(gl2d::Color(230, 230, 230));
 	fpsText.setPosition(gl2d::Vec2(
-			static_cast<float>(window.getWidth()) - fpsText.getLocalBounds().x - FPS_TEXT_MARGIN,
+			static_cast<float>(window.getWidth()) - fpsText.getLocalBounds().width - FPS_TEXT_MARGIN,
 			FPS_TEXT_MARGIN));
 
 	auto pulseShader = std::make_shared<gl2d::Shader>(gl2d::RenderWindow::getDefaultVertexSource(),
@@ -125,7 +125,7 @@ int main() {
 			int fps = static_cast<int>(std::round(static_cast<float>(fpsFrameCount) / fpsAccumulator));
 			fpsText.setString("FPS: " + std::to_string(fps));
 			fpsText.setPosition(gl2d::Vec2(
-					static_cast<float>(window.getWidth()) - fpsText.getLocalBounds().x - FPS_TEXT_MARGIN,
+					static_cast<float>(window.getWidth()) - fpsText.getLocalBounds().width - FPS_TEXT_MARGIN,
 					FPS_TEXT_MARGIN));
 
 			fpsAccumulator = 0.0f;

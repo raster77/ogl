@@ -89,118 +89,118 @@ static Vec2 windowToFramebufferPosition(GLFWwindow* nativeWindow, double windowX
 }
 
 /**
- * @brief Maps a GLFW key code to a `Keyboard::Key`.
+ * @brief Maps a GLFW key code to a `Keyboard::Scancode` -- both name a physical position.
  *
  * The reverse of `toGlfwKey` in `Keyboard.cpp` -- see that function's comment for why the mapping
  * is kept as two independent switches rather than one shared table.
  *
  * @param glfwKey GLFW key code, as received by `keyCallback`.
- * @return The matching key, or `Keyboard::Key::Unknown` if there is none.
+ * @return The matching physical key, or `Keyboard::Scancode::Unknown` if there is none.
  */
-static Keyboard::Key keyFromGlfw(int glfwKey) {
+static Keyboard::Scancode scancodeFromGlfw(int glfwKey) {
 	switch (glfwKey) {
-		case GLFW_KEY_A: return Keyboard::Key::A;
-		case GLFW_KEY_B: return Keyboard::Key::B;
-		case GLFW_KEY_C: return Keyboard::Key::C;
-		case GLFW_KEY_D: return Keyboard::Key::D;
-		case GLFW_KEY_E: return Keyboard::Key::E;
-		case GLFW_KEY_F: return Keyboard::Key::F;
-		case GLFW_KEY_G: return Keyboard::Key::G;
-		case GLFW_KEY_H: return Keyboard::Key::H;
-		case GLFW_KEY_I: return Keyboard::Key::I;
-		case GLFW_KEY_J: return Keyboard::Key::J;
-		case GLFW_KEY_K: return Keyboard::Key::K;
-		case GLFW_KEY_L: return Keyboard::Key::L;
-		case GLFW_KEY_M: return Keyboard::Key::M;
-		case GLFW_KEY_N: return Keyboard::Key::N;
-		case GLFW_KEY_O: return Keyboard::Key::O;
-		case GLFW_KEY_P: return Keyboard::Key::P;
-		case GLFW_KEY_Q: return Keyboard::Key::Q;
-		case GLFW_KEY_R: return Keyboard::Key::R;
-		case GLFW_KEY_S: return Keyboard::Key::S;
-		case GLFW_KEY_T: return Keyboard::Key::T;
-		case GLFW_KEY_U: return Keyboard::Key::U;
-		case GLFW_KEY_V: return Keyboard::Key::V;
-		case GLFW_KEY_W: return Keyboard::Key::W;
-		case GLFW_KEY_X: return Keyboard::Key::X;
-		case GLFW_KEY_Y: return Keyboard::Key::Y;
-		case GLFW_KEY_Z: return Keyboard::Key::Z;
-		case GLFW_KEY_0: return Keyboard::Key::Num0;
-		case GLFW_KEY_1: return Keyboard::Key::Num1;
-		case GLFW_KEY_2: return Keyboard::Key::Num2;
-		case GLFW_KEY_3: return Keyboard::Key::Num3;
-		case GLFW_KEY_4: return Keyboard::Key::Num4;
-		case GLFW_KEY_5: return Keyboard::Key::Num5;
-		case GLFW_KEY_6: return Keyboard::Key::Num6;
-		case GLFW_KEY_7: return Keyboard::Key::Num7;
-		case GLFW_KEY_8: return Keyboard::Key::Num8;
-		case GLFW_KEY_9: return Keyboard::Key::Num9;
-		case GLFW_KEY_ESCAPE: return Keyboard::Key::Escape;
-		case GLFW_KEY_LEFT_CONTROL: return Keyboard::Key::LControl;
-		case GLFW_KEY_LEFT_SHIFT: return Keyboard::Key::LShift;
-		case GLFW_KEY_LEFT_ALT: return Keyboard::Key::LAlt;
-		case GLFW_KEY_LEFT_SUPER: return Keyboard::Key::LSystem;
-		case GLFW_KEY_RIGHT_CONTROL: return Keyboard::Key::RControl;
-		case GLFW_KEY_RIGHT_SHIFT: return Keyboard::Key::RShift;
-		case GLFW_KEY_RIGHT_ALT: return Keyboard::Key::RAlt;
-		case GLFW_KEY_RIGHT_SUPER: return Keyboard::Key::RSystem;
-		case GLFW_KEY_MENU: return Keyboard::Key::Menu;
-		case GLFW_KEY_LEFT_BRACKET: return Keyboard::Key::LBracket;
-		case GLFW_KEY_RIGHT_BRACKET: return Keyboard::Key::RBracket;
-		case GLFW_KEY_SEMICOLON: return Keyboard::Key::Semicolon;
-		case GLFW_KEY_COMMA: return Keyboard::Key::Comma;
-		case GLFW_KEY_PERIOD: return Keyboard::Key::Period;
-		case GLFW_KEY_APOSTROPHE: return Keyboard::Key::Quote;
-		case GLFW_KEY_SLASH: return Keyboard::Key::Slash;
-		case GLFW_KEY_BACKSLASH: return Keyboard::Key::Backslash;
-		case GLFW_KEY_GRAVE_ACCENT: return Keyboard::Key::Tilde;
-		case GLFW_KEY_EQUAL: return Keyboard::Key::Equal;
-		case GLFW_KEY_MINUS: return Keyboard::Key::Hyphen;
-		case GLFW_KEY_SPACE: return Keyboard::Key::Space;
-		case GLFW_KEY_ENTER: return Keyboard::Key::Enter;
-		case GLFW_KEY_BACKSPACE: return Keyboard::Key::Backspace;
-		case GLFW_KEY_TAB: return Keyboard::Key::Tab;
-		case GLFW_KEY_PAGE_UP: return Keyboard::Key::PageUp;
-		case GLFW_KEY_PAGE_DOWN: return Keyboard::Key::PageDown;
-		case GLFW_KEY_END: return Keyboard::Key::End;
-		case GLFW_KEY_HOME: return Keyboard::Key::Home;
-		case GLFW_KEY_INSERT: return Keyboard::Key::Insert;
-		case GLFW_KEY_DELETE: return Keyboard::Key::Delete;
-		case GLFW_KEY_KP_ADD: return Keyboard::Key::Add;
-		case GLFW_KEY_KP_SUBTRACT: return Keyboard::Key::Subtract;
-		case GLFW_KEY_KP_MULTIPLY: return Keyboard::Key::Multiply;
-		case GLFW_KEY_KP_DIVIDE: return Keyboard::Key::Divide;
-		case GLFW_KEY_LEFT: return Keyboard::Key::Left;
-		case GLFW_KEY_RIGHT: return Keyboard::Key::Right;
-		case GLFW_KEY_UP: return Keyboard::Key::Up;
-		case GLFW_KEY_DOWN: return Keyboard::Key::Down;
-		case GLFW_KEY_KP_0: return Keyboard::Key::Numpad0;
-		case GLFW_KEY_KP_1: return Keyboard::Key::Numpad1;
-		case GLFW_KEY_KP_2: return Keyboard::Key::Numpad2;
-		case GLFW_KEY_KP_3: return Keyboard::Key::Numpad3;
-		case GLFW_KEY_KP_4: return Keyboard::Key::Numpad4;
-		case GLFW_KEY_KP_5: return Keyboard::Key::Numpad5;
-		case GLFW_KEY_KP_6: return Keyboard::Key::Numpad6;
-		case GLFW_KEY_KP_7: return Keyboard::Key::Numpad7;
-		case GLFW_KEY_KP_8: return Keyboard::Key::Numpad8;
-		case GLFW_KEY_KP_9: return Keyboard::Key::Numpad9;
-		case GLFW_KEY_F1: return Keyboard::Key::F1;
-		case GLFW_KEY_F2: return Keyboard::Key::F2;
-		case GLFW_KEY_F3: return Keyboard::Key::F3;
-		case GLFW_KEY_F4: return Keyboard::Key::F4;
-		case GLFW_KEY_F5: return Keyboard::Key::F5;
-		case GLFW_KEY_F6: return Keyboard::Key::F6;
-		case GLFW_KEY_F7: return Keyboard::Key::F7;
-		case GLFW_KEY_F8: return Keyboard::Key::F8;
-		case GLFW_KEY_F9: return Keyboard::Key::F9;
-		case GLFW_KEY_F10: return Keyboard::Key::F10;
-		case GLFW_KEY_F11: return Keyboard::Key::F11;
-		case GLFW_KEY_F12: return Keyboard::Key::F12;
-		case GLFW_KEY_F13: return Keyboard::Key::F13;
-		case GLFW_KEY_F14: return Keyboard::Key::F14;
-		case GLFW_KEY_F15: return Keyboard::Key::F15;
-		case GLFW_KEY_PAUSE: return Keyboard::Key::Pause;
-		default: return Keyboard::Key::Unknown;
+		case GLFW_KEY_A: return Keyboard::Scancode::A;
+		case GLFW_KEY_B: return Keyboard::Scancode::B;
+		case GLFW_KEY_C: return Keyboard::Scancode::C;
+		case GLFW_KEY_D: return Keyboard::Scancode::D;
+		case GLFW_KEY_E: return Keyboard::Scancode::E;
+		case GLFW_KEY_F: return Keyboard::Scancode::F;
+		case GLFW_KEY_G: return Keyboard::Scancode::G;
+		case GLFW_KEY_H: return Keyboard::Scancode::H;
+		case GLFW_KEY_I: return Keyboard::Scancode::I;
+		case GLFW_KEY_J: return Keyboard::Scancode::J;
+		case GLFW_KEY_K: return Keyboard::Scancode::K;
+		case GLFW_KEY_L: return Keyboard::Scancode::L;
+		case GLFW_KEY_M: return Keyboard::Scancode::M;
+		case GLFW_KEY_N: return Keyboard::Scancode::N;
+		case GLFW_KEY_O: return Keyboard::Scancode::O;
+		case GLFW_KEY_P: return Keyboard::Scancode::P;
+		case GLFW_KEY_Q: return Keyboard::Scancode::Q;
+		case GLFW_KEY_R: return Keyboard::Scancode::R;
+		case GLFW_KEY_S: return Keyboard::Scancode::S;
+		case GLFW_KEY_T: return Keyboard::Scancode::T;
+		case GLFW_KEY_U: return Keyboard::Scancode::U;
+		case GLFW_KEY_V: return Keyboard::Scancode::V;
+		case GLFW_KEY_W: return Keyboard::Scancode::W;
+		case GLFW_KEY_X: return Keyboard::Scancode::X;
+		case GLFW_KEY_Y: return Keyboard::Scancode::Y;
+		case GLFW_KEY_Z: return Keyboard::Scancode::Z;
+		case GLFW_KEY_0: return Keyboard::Scancode::Num0;
+		case GLFW_KEY_1: return Keyboard::Scancode::Num1;
+		case GLFW_KEY_2: return Keyboard::Scancode::Num2;
+		case GLFW_KEY_3: return Keyboard::Scancode::Num3;
+		case GLFW_KEY_4: return Keyboard::Scancode::Num4;
+		case GLFW_KEY_5: return Keyboard::Scancode::Num5;
+		case GLFW_KEY_6: return Keyboard::Scancode::Num6;
+		case GLFW_KEY_7: return Keyboard::Scancode::Num7;
+		case GLFW_KEY_8: return Keyboard::Scancode::Num8;
+		case GLFW_KEY_9: return Keyboard::Scancode::Num9;
+		case GLFW_KEY_ESCAPE: return Keyboard::Scancode::Escape;
+		case GLFW_KEY_LEFT_CONTROL: return Keyboard::Scancode::LControl;
+		case GLFW_KEY_LEFT_SHIFT: return Keyboard::Scancode::LShift;
+		case GLFW_KEY_LEFT_ALT: return Keyboard::Scancode::LAlt;
+		case GLFW_KEY_LEFT_SUPER: return Keyboard::Scancode::LSystem;
+		case GLFW_KEY_RIGHT_CONTROL: return Keyboard::Scancode::RControl;
+		case GLFW_KEY_RIGHT_SHIFT: return Keyboard::Scancode::RShift;
+		case GLFW_KEY_RIGHT_ALT: return Keyboard::Scancode::RAlt;
+		case GLFW_KEY_RIGHT_SUPER: return Keyboard::Scancode::RSystem;
+		case GLFW_KEY_MENU: return Keyboard::Scancode::Menu;
+		case GLFW_KEY_LEFT_BRACKET: return Keyboard::Scancode::LBracket;
+		case GLFW_KEY_RIGHT_BRACKET: return Keyboard::Scancode::RBracket;
+		case GLFW_KEY_SEMICOLON: return Keyboard::Scancode::Semicolon;
+		case GLFW_KEY_COMMA: return Keyboard::Scancode::Comma;
+		case GLFW_KEY_PERIOD: return Keyboard::Scancode::Period;
+		case GLFW_KEY_APOSTROPHE: return Keyboard::Scancode::Quote;
+		case GLFW_KEY_SLASH: return Keyboard::Scancode::Slash;
+		case GLFW_KEY_BACKSLASH: return Keyboard::Scancode::Backslash;
+		case GLFW_KEY_GRAVE_ACCENT: return Keyboard::Scancode::Tilde;
+		case GLFW_KEY_EQUAL: return Keyboard::Scancode::Equal;
+		case GLFW_KEY_MINUS: return Keyboard::Scancode::Hyphen;
+		case GLFW_KEY_SPACE: return Keyboard::Scancode::Space;
+		case GLFW_KEY_ENTER: return Keyboard::Scancode::Enter;
+		case GLFW_KEY_BACKSPACE: return Keyboard::Scancode::Backspace;
+		case GLFW_KEY_TAB: return Keyboard::Scancode::Tab;
+		case GLFW_KEY_PAGE_UP: return Keyboard::Scancode::PageUp;
+		case GLFW_KEY_PAGE_DOWN: return Keyboard::Scancode::PageDown;
+		case GLFW_KEY_END: return Keyboard::Scancode::End;
+		case GLFW_KEY_HOME: return Keyboard::Scancode::Home;
+		case GLFW_KEY_INSERT: return Keyboard::Scancode::Insert;
+		case GLFW_KEY_DELETE: return Keyboard::Scancode::Delete;
+		case GLFW_KEY_KP_ADD: return Keyboard::Scancode::Add;
+		case GLFW_KEY_KP_SUBTRACT: return Keyboard::Scancode::Subtract;
+		case GLFW_KEY_KP_MULTIPLY: return Keyboard::Scancode::Multiply;
+		case GLFW_KEY_KP_DIVIDE: return Keyboard::Scancode::Divide;
+		case GLFW_KEY_LEFT: return Keyboard::Scancode::Left;
+		case GLFW_KEY_RIGHT: return Keyboard::Scancode::Right;
+		case GLFW_KEY_UP: return Keyboard::Scancode::Up;
+		case GLFW_KEY_DOWN: return Keyboard::Scancode::Down;
+		case GLFW_KEY_KP_0: return Keyboard::Scancode::Numpad0;
+		case GLFW_KEY_KP_1: return Keyboard::Scancode::Numpad1;
+		case GLFW_KEY_KP_2: return Keyboard::Scancode::Numpad2;
+		case GLFW_KEY_KP_3: return Keyboard::Scancode::Numpad3;
+		case GLFW_KEY_KP_4: return Keyboard::Scancode::Numpad4;
+		case GLFW_KEY_KP_5: return Keyboard::Scancode::Numpad5;
+		case GLFW_KEY_KP_6: return Keyboard::Scancode::Numpad6;
+		case GLFW_KEY_KP_7: return Keyboard::Scancode::Numpad7;
+		case GLFW_KEY_KP_8: return Keyboard::Scancode::Numpad8;
+		case GLFW_KEY_KP_9: return Keyboard::Scancode::Numpad9;
+		case GLFW_KEY_F1: return Keyboard::Scancode::F1;
+		case GLFW_KEY_F2: return Keyboard::Scancode::F2;
+		case GLFW_KEY_F3: return Keyboard::Scancode::F3;
+		case GLFW_KEY_F4: return Keyboard::Scancode::F4;
+		case GLFW_KEY_F5: return Keyboard::Scancode::F5;
+		case GLFW_KEY_F6: return Keyboard::Scancode::F6;
+		case GLFW_KEY_F7: return Keyboard::Scancode::F7;
+		case GLFW_KEY_F8: return Keyboard::Scancode::F8;
+		case GLFW_KEY_F9: return Keyboard::Scancode::F9;
+		case GLFW_KEY_F10: return Keyboard::Scancode::F10;
+		case GLFW_KEY_F11: return Keyboard::Scancode::F11;
+		case GLFW_KEY_F12: return Keyboard::Scancode::F12;
+		case GLFW_KEY_F13: return Keyboard::Scancode::F13;
+		case GLFW_KEY_F14: return Keyboard::Scancode::F14;
+		case GLFW_KEY_F15: return Keyboard::Scancode::F15;
+		case GLFW_KEY_PAUSE: return Keyboard::Scancode::Pause;
+		default: return Keyboard::Scancode::Unknown;
 	}
 }
 
@@ -210,7 +210,7 @@ static Keyboard::Key keyFromGlfw(int glfwKey) {
  * @param glfwButton GLFW mouse button code, as received by `mouseButtonCallback`.
  * @param outButton Set to the matching button on success; left untouched otherwise.
  * @return `true` if `glfwButton` maps to a known `Mouse::Button`, `false` for e.g. a GLFW button
- * beyond the five SFML-style ones this engine exposes.
+ * beyond the five ones this engine exposes.
  */
 static bool tryMouseButtonFromGlfw(int glfwButton, Mouse::Button& outButton) {
 	switch (glfwButton) {
@@ -286,18 +286,21 @@ void RenderWindow::keyCallback(GLFWwindow* nativeWindow, int key, int /* scancod
 		return;
 	}
 
-	Keyboard::Key code = keyFromGlfw(key);
+	/* GLFW's key code is already physical; the localized key is derived from it here, at the moment
+	 * of the press, so a layout switched mid-run is picked up by the very next event. */
+	Keyboard::Scancode scancode = scancodeFromGlfw(key);
+	Keyboard::Key code = Keyboard::localize(scancode);
 	bool alt = (mods & GLFW_MOD_ALT) != 0;
 	bool control = (mods & GLFW_MOD_CONTROL) != 0;
 	bool shift = (mods & GLFW_MOD_SHIFT) != 0;
 	bool system = (mods & GLFW_MOD_SUPER) != 0;
 
 	if (action == GLFW_RELEASE) {
-		window->eventQueue.push(Event(Event::KeyReleased{ code, alt, control, shift, system }));
+		window->eventQueue.push(Event(Event::KeyReleased{ code, scancode, alt, control, shift, system }));
 	} else {
-		/* GLFW_PRESS and GLFW_REPEAT both surface as KeyPressed, matching SFML's default
+		/* GLFW_PRESS and GLFW_REPEAT both surface as KeyPressed, matching GLFW's default
 		 * key-repeat-enabled behaviour. */
-		window->eventQueue.push(Event(Event::KeyPressed{ code, alt, control, shift, system }));
+		window->eventQueue.push(Event(Event::KeyPressed{ code, scancode, alt, control, shift, system }));
 	}
 }
 
@@ -754,7 +757,7 @@ bool RenderWindow::initRenderer() {
 	shader->setIntArray("u_Textures", samplers, MAX_TEXTURE_SLOTS);
 
 	/* Left enabled at all times; BlendMode::NONE emulates "no blending" through its factors (source
-	 * replaces destination outright) rather than disabling GL_BLEND, matching SFML. */
+	 * replaces destination outright) rather than disabling GL_BLEND. */
 	glEnable(GL_BLEND);
 	applyBlendMode(BlendMode::ALPHA);
 
@@ -1221,6 +1224,9 @@ void RenderWindow::clear(const Color& color) {
 	 * Canvas::clip()/restore() call needs to, which every example in this engine already does once
 	 * per frame per clipped shape. */
 	glDisable(GL_STENCIL_TEST);
+	if (clipMaskFramebuffer == activeFramebufferId) {
+		clipMaskFramebuffer.reset();
+	}
 
 	startQuadBatch();
 }
@@ -1243,6 +1249,9 @@ void RenderWindow::clear(RenderTexture& target, const Color& color) {
 
 	/* See clear(const Color&)'s note on why this must run even though the buffer was just wiped. */
 	glDisable(GL_STENCIL_TEST);
+	if (clipMaskFramebuffer == activeFramebufferId) {
+		clipMaskFramebuffer.reset();
+	}
 
 	startQuadBatch();
 }
@@ -1293,8 +1302,13 @@ void RenderWindow::endClipMaskBuild(int depth) {
 
 	if (depth <= 0) {
 		glDisable(GL_STENCIL_TEST);
+		clipMaskFramebuffer.reset();
 		return;
 	}
+
+	/* Remembered so bindRenderTarget can suspend the test on any other target and resume it on this
+	 * one: the mask only exists in this framebuffer's stencil buffer. */
+	clipMaskFramebuffer = activeFramebufferId;
 
 	/* glStencilFunc's comparison reads as "ref `func` stencil", the opposite order the "depth
 	 * `>=` stencil" name GL_GEQUAL suggests -- GL_LEQUAL (ref <= stencil) is the one that actually
@@ -1464,6 +1478,19 @@ void RenderWindow::bindRenderTarget(uint32_t framebufferId, int width, int heigh
 	activeRenderTargetWidth = width;
 	activeRenderTargetHeight = height;
 	applyScissor();
+
+	/* The exact-shape clip, unlike the scissor, does not carry across targets: its mask lives in one
+	 * framebuffer's stencil buffer. Testing another target against it would compare against that
+	 * target's own stencil contents -- never cleared by a pass that only calls setRenderTarget, e.g.
+	 * every PostProcessChain ping-pong target -- and blank the image. Suspended here, resumed when
+	 * the target it was built on is bound again (glStencilFunc/glStencilOp are left as
+	 * endClipMaskBuild set them, since nothing else in the engine touches them). */
+	activeFramebufferId = framebufferId;
+	if (clipMaskFramebuffer == framebufferId) {
+		glEnable(GL_STENCIL_TEST);
+	} else {
+		glDisable(GL_STENCIL_TEST);
+	}
 }
 
 void RenderWindow::updateCullBounds(const View& view) {
@@ -1936,6 +1963,29 @@ void RenderWindow::ensureCacheCapacity(PrimitiveCache& cache, uint32_t vertexCou
 	cache.vertexCapacity = newCapacity;
 }
 
+/**
+ * @brief Picks the texture coordinate a `drawPrimitives` vertex uploads: zero when no texture is
+ * sampled, and Y-mirrored (`1 - y`) for a texture whose pixels are stored upside down.
+ *
+ * The per-vertex counterpart of `applyPixelsFlippedTexCoords`, which only has a quad's two corners
+ * to swap. `1 - y` rather than a swap also holds under `Repeat` wrapping, where it samples the same
+ * mirrored row. Without it, a `RenderTexture`-backed `CanvasPattern` came out upside down as soon
+ * as `Canvas` routed it here (any antialiased quad, every `fill`/`stroke`) rather than through
+ * `drawQuad`.
+ *
+ * @param texCoord The caller's texture coordinate.
+ * @param hasTexture Whether the default shader samples a texture for this draw at all.
+ * @param pixelsFlipped Whether that texture reports `Texture2D::arePixelsFlipped`.
+ * @return The texture coordinate to write into the vertex.
+ */
+static Vec2 primitiveTexCoord(const Vec2& texCoord, bool hasTexture, bool pixelsFlipped) {
+	if (!hasTexture) {
+		return Vec2(0.0f, 0.0f);
+	}
+
+	return pixelsFlipped ? Vec2(texCoord.x, 1.0f - texCoord.y) : texCoord;
+}
+
 void RenderWindow::drawPrimitives(const Mat4& transform, const Vertex* vertices, std::size_t count,
 		PrimitiveType type, const std::shared_ptr<Shader>& customShader, const BlendMode& blendMode,
 		const std::shared_ptr<Texture2D>& texture) {
@@ -1947,6 +1997,7 @@ void RenderWindow::drawPrimitives(const Mat4& transform, const Vertex* vertices,
 
 	bool hasCustomShader = customShader && customShader->isValid();
 	bool hasTexture = !hasCustomShader && texture && texture->isValid();
+	bool pixelsFlipped = hasTexture && texture->arePixelsFlipped();
 
 	/* Unlike a quad or a circle, a raw primitive's bounds don't follow from its arguments -- they
 	 * only fall out of a pass over the vertices. Rather than pay for a separate pass, the
@@ -1962,7 +2013,7 @@ void RenderWindow::drawPrimitives(const Mat4& transform, const Vertex* vertices,
 		Vertex2D& vertex = primitiveVerticesBase[i];
 		vertex.position = transformPoint2D(transform, vertices[i].position.x, vertices[i].position.y);
 		writeVertexColor(vertex.color, vertices[i].color);
-		vertex.texCoord = hasTexture ? vertices[i].texCoord : Vec2(0.0f, 0.0f);
+		vertex.texCoord = primitiveTexCoord(vertices[i].texCoord, hasTexture, pixelsFlipped);
 		vertex.texIndex = 0.0f;
 
 		minX = std::min(minX, vertex.position.x);
@@ -2034,13 +2085,15 @@ void RenderWindow::drawPrimitives(PrimitiveCache& cache, bool verticesChanged, c
 
 	bool hasCustomShader = customShader && customShader->isValid();
 	bool hasTexture = !hasCustomShader && texture && texture->isValid();
+	bool pixelsFlipped = hasTexture && texture->arePixelsFlipped();
 
 	/* Rebuilds exactly when something the cached data depends on changed: the caller-reported dirty
-	 * flag, the vertex count, whether a texture is now sampled (which changes what texCoord holds),
-	 * or the transform. Comparing the transform by value (transformsEqual) is 16 float comparisons --
+	 * flag, the vertex count, whether a texture is now sampled or is Y-flipped (either changes what
+	 * texCoord holds), or the transform. Comparing the transform by value (transformsEqual) is 16 float comparisons --
 	 * negligible next to the per-vertex transform loop it lets this skip. */
 	bool needsRebuild = !cache.hasData || verticesChanged || count != cache.lastVertexCount
-			|| hasTexture != cache.lastHasTexture || !transformsEqual(transform, cache.lastTransform);
+			|| hasTexture != cache.lastHasTexture || pixelsFlipped != cache.lastPixelsFlipped
+			|| !transformsEqual(transform, cache.lastTransform);
 
 	if (needsRebuild) {
 		/* Shared scratch rather than a buffer owned by the cache: this copy only needs to survive
@@ -2059,7 +2112,7 @@ void RenderWindow::drawPrimitives(PrimitiveCache& cache, bool verticesChanged, c
 			Vertex2D& vertex = cacheVerticesScratch[i];
 			vertex.position = transformPoint2D(transform, vertices[i].position.x, vertices[i].position.y);
 			writeVertexColor(vertex.color, vertices[i].color);
-			vertex.texCoord = hasTexture ? vertices[i].texCoord : Vec2(0.0f, 0.0f);
+			vertex.texCoord = primitiveTexCoord(vertices[i].texCoord, hasTexture, pixelsFlipped);
 			vertex.texIndex = 0.0f;
 
 			minX = std::min(minX, vertex.position.x);
@@ -2075,6 +2128,7 @@ void RenderWindow::drawPrimitives(PrimitiveCache& cache, bool verticesChanged, c
 		cache.lastTransform = transform;
 		cache.lastVertexCount = count;
 		cache.lastHasTexture = hasTexture;
+		cache.lastPixelsFlipped = pixelsFlipped;
 		cache.hasData = true;
 		cache.minX = minX;
 		cache.maxX = maxX;

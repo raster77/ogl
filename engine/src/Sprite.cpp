@@ -10,9 +10,7 @@ namespace gl2d {
 namespace {
 
 IntRect wholeTextureRect(const std::shared_ptr<Texture2D>& texture) {
-	return texture ? IntRect(0, 0, static_cast<int32_t>(texture->getWidth()),
-					static_cast<int32_t>(texture->getHeight()))
-			: IntRect();
+	return texture ? texture->getBounds() : IntRect();
 }
 
 } /* namespace */
@@ -47,7 +45,7 @@ FloatRect Sprite::getGlobalBounds() const {
 	Vec2 boundsMin, boundsMax;
 	transformAabb(getGlobalTransform(), Vec2(0.0f, 0.0f), size, boundsMin, boundsMax);
 
-	return FloatRect(boundsMin.x, boundsMin.y, boundsMax.x - boundsMin.x, boundsMax.y - boundsMin.y);
+	return FloatRect::fromMinMax(boundsMin, boundsMax);
 }
 
 void Sprite::setColor(const Color& newColor) {

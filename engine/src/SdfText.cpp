@@ -74,9 +74,9 @@ float SdfText::getOutlineThickness() const {
 	return outlineThickness;
 }
 
-Vec2 SdfText::getLocalBounds() const {
+FloatRect SdfText::getLocalBounds() const {
 	if (!font || !font->isValid() || string.empty()) {
-		return Vec2();
+		return FloatRect();
 	}
 
 	float scale = characterSize / SdfFont::BAKED_PIXEL_HEIGHT;
@@ -102,7 +102,17 @@ Vec2 SdfText::getLocalBounds() const {
 		maxX = std::max(maxX, penX);
 	}
 
-	return Vec2(maxX, maxY);
+	return FloatRect(0.0f, 0.0f, maxX, maxY);
+}
+
+FloatRect SdfText::getGlobalBounds() const {
+	FloatRect local = getLocalBounds();
+
+	Vec2 boundsMin, boundsMax;
+	transformAabb(getGlobalTransform(), local.getPosition(), local.getPosition() + local.getSize(), boundsMin,
+			boundsMax);
+
+	return FloatRect::fromMinMax(boundsMin, boundsMax);
 }
 
 void SdfText::draw(RenderWindow& target, const RenderStates& states) const {
@@ -110,8 +120,12 @@ void SdfText::draw(RenderWindow& target, const RenderStates& states) const {
 		return;
 	}
 
-	const std::shared_ptr<Shader>& shader = states.shader ? states.shader : font->getShader();
-	if (!states.shader) {
+	/* An invalid custom shader falls back to the font's, not to nothing: passed on as-is, drawQuad
+	 * would use RenderWindow's default shader instead, which reads the distance atlas as coverage and
+	 * draws blurry halos where the glyphs should be. */
+	bool useCustomShader = states.shader && states.shader->isValid();
+	const std::shared_ptr<Shader>& shader = useCustomShader ? states.shader : font->getShader();
+	if (!useCustomShader) {
 		/* Font's own SDF shader, guaranteed to declare these two uniforms -- a caller-supplied
 		 * shader isn't, so the outline is skipped for it rather than spamming a "uniform not found"
 		 * log for every shader that doesn't opt into the outline contract. */

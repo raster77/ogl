@@ -5,6 +5,7 @@
 #include <miniaudio.h>
 
 #include <iostream>
+#include <utility>
 
 namespace gl2d {
 
@@ -15,6 +16,21 @@ Sound::Sound(AudioEngine& engine, const std::shared_ptr<SoundBuffer>& buffer) :
 
 Sound::~Sound() {
 	releaseSound();
+}
+
+Sound::Sound(Sound&& other) noexcept :
+		SoundSource(std::move(other)), buffer(std::move(other.buffer)),
+		audioBufferRef(std::exchange(other.audioBufferRef, nullptr)) {
+}
+
+Sound& Sound::operator=(Sound&& other) noexcept {
+	if (this != &other) {
+		releaseSound();
+		SoundSource::operator=(std::move(other));
+		buffer = std::move(other.buffer);
+		audioBufferRef = std::exchange(other.audioBufferRef, nullptr);
+	}
+	return *this;
 }
 
 void Sound::setBuffer(const std::shared_ptr<SoundBuffer>& newBuffer) {
@@ -63,6 +79,7 @@ void Sound::rebuildFromBuffer() {
 		return;
 	}
 
+	applySettings();
 	valid = true;
 }
 

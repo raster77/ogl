@@ -511,7 +511,7 @@ int main() {
 		/* Switched to the default (pixel-space, window-follows-resize) view so the HUD stays fixed
 		 * on screen regardless of the map's own pan/zoom. */
 		window.setView(window.getDefaultView());
-		gl2d::Vec2 hudSize = fpsText.getLocalBounds() + gl2d::Vec2(HUD_MARGIN * 3.0f, HUD_MARGIN * 2.0f);
+		gl2d::Vec2 hudSize = fpsText.getLocalBounds().getSize() + gl2d::Vec2(HUD_MARGIN * 3.0f, HUD_MARGIN * 2.0f);
 		hudBackground.setPosition(gl2d::Vec2(HUD_MARGIN * 0.5f, HUD_MARGIN * 0.5f));
 		hudBackground.setSize(hudSize);
 		window.draw(hudBackground);

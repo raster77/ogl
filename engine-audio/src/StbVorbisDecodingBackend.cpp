@@ -1,4 +1,4 @@
-#include "gl2d/StbVorbisDecodingBackend.hpp"
+#include "StbVorbisDecodingBackend.hpp"
 
 /*
  * stb_vorbis.c is already compiled whole, once, into libstb.a (see libs/stb/CMakeLists.txt).
@@ -11,8 +11,7 @@
 
 #include <algorithm>
 #include <array>
-#include <cstring>
-#include <vector>
+#include <climits>
 
 namespace gl2d {
 
@@ -20,6 +19,9 @@ namespace {
 
 /** @brief The four bytes every Ogg page -- and so every Ogg file -- starts with. */
 constexpr std::array<unsigned char, 4> OGG_MAGIC = { 'O', 'g', 'g', 'S' };
+
+/** @brief How much onInit reads before deciding whether a file is an Ogg at all. */
+constexpr size_t FIRST_READ_SIZE = 4096;
 
 /** @brief Wraps an open stb_vorbis handle as an ma_data_source. Its first member must be
  * ma_data_source_base, per ma_data_source_init's requirement. */
@@ -32,10 +34,22 @@ struct StbVorbisDataSource {
 	 * drained stream -- see the comment there). stb_vorbis_open_memory does not copy what it is
 	 * given: it keeps raw pointers into the caller's buffer for the whole life of the handle, so
 	 * that buffer has to outlive the handle and be freed here rather than by whoever built it.
-	 * Null when the handle owns its own source (open_filename) or reads caller-owned memory
-	 * (onInitMemory), in which case there is nothing for us to free.
+	 * Null when the handle reads caller-owned memory (onInitMemory), in which case there is nothing
+	 * for us to free.
 	 */
 	unsigned char* ownedData;
+
+	/*
+	 * The next frame a read will return, counted here rather than asked of stb_vorbis:
+	 * stb_vorbis_get_sample_offset is where the *decoder* stands -- "sample location of next frame
+	 * to decode" -- which runs up to half a vorbis frame (~1024 samples) ahead of what has actually
+	 * been handed out, the rest still sitting in stb_vorbis's own buffer. ma_decoder skips a seek
+	 * whose target equals the reported cursor, so that drift made a seek landing exactly on a
+	 * frame boundary a silent no-op; and stb reports -1, i.e. UINT64_MAX once widened, whenever its
+	 * position is unknown. miniaudio's built-in vorbis backend keeps its own count for the same
+	 * reason.
+	 */
+	ma_uint64 cursor;
 
 	ma_uint32 channels;
 	ma_uint32 sampleRate;
@@ -43,10 +57,15 @@ struct StbVorbisDataSource {
 
 ma_result stbVorbisRead(ma_data_source* dataSource, void* framesOut, ma_uint64 frameCount, ma_uint64* framesRead) {
 	auto* source = reinterpret_cast<StbVorbisDataSource*>(dataSource);
+	/* stb_vorbis counts samples in an int, while miniaudio asks for any ma_uint64 -- and a full
+	 * decode doubles its request every round, so a long enough SoundBuffer does get there. Reading
+	 * fewer frames than requested is allowed; the caller just comes back for the rest. */
+	const ma_uint64 framesToRead = std::min<ma_uint64>(frameCount, INT_MAX / source->channels);
 	/* stb_vorbis_get_samples_short_interleaved already returns a frame count, not a sample count --
 	 * dividing it by the channel count here would be a bug. */
 	int framesDecoded = stb_vorbis_get_samples_short_interleaved(source->vorbis, static_cast<int>(source->channels),
-			static_cast<short*>(framesOut), static_cast<int>(frameCount * source->channels));
+			static_cast<short*>(framesOut), static_cast<int>(framesToRead * source->channels));
+	source->cursor += static_cast<ma_uint64>(framesDecoded);
 	if (framesRead != nullptr) {
 		*framesRead = static_cast<ma_uint64>(framesDecoded);
 	}
@@ -64,7 +83,16 @@ ma_result stbVorbisRead(ma_data_source* dataSource, void* framesOut, ma_uint64 f
 
 ma_result stbVorbisSeek(ma_data_source* dataSource, ma_uint64 frameIndex) {
 	auto* source = reinterpret_cast<StbVorbisDataSource*>(dataSource);
-	return stb_vorbis_seek(source->vorbis, static_cast<unsigned int>(frameIndex)) ? MA_SUCCESS : MA_ERROR;
+	/* stb_vorbis addresses samples with an unsigned int: casting a larger index down would seek
+	 * somewhere else entirely, without a word. */
+	if (frameIndex > UINT_MAX) {
+		return MA_INVALID_ARGS;
+	}
+	if (!stb_vorbis_seek(source->vorbis, static_cast<unsigned int>(frameIndex))) {
+		return MA_ERROR;
+	}
+	source->cursor = frameIndex;
+	return MA_SUCCESS;
 }
 
 ma_result stbVorbisGetDataFormat(ma_data_source* dataSource, ma_format* format, ma_uint32* channels,
@@ -96,14 +124,16 @@ ma_result stbVorbisGetDataFormat(ma_data_source* dataSource, ma_format* format, 
 
 ma_result stbVorbisGetCursor(ma_data_source* dataSource, ma_uint64* cursor) {
 	auto* source = reinterpret_cast<StbVorbisDataSource*>(dataSource);
-	*cursor = static_cast<ma_uint64>(stb_vorbis_get_sample_offset(source->vorbis));
+	*cursor = source->cursor;
 	return MA_SUCCESS;
 }
 
 ma_result stbVorbisGetLength(ma_data_source* dataSource, ma_uint64* length) {
 	auto* source = reinterpret_cast<StbVorbisDataSource*>(dataSource);
+	/* stb_vorbis answers 0 when it cannot find the last page. That means "unknown", not "empty",
+	 * and miniaudio has a result code for exactly that. */
 	*length = static_cast<ma_uint64>(stb_vorbis_stream_length_in_samples(source->vorbis));
-	return MA_SUCCESS;
+	return *length != 0 ? MA_SUCCESS : MA_NOT_IMPLEMENTED;
 }
 
 ma_result stbVorbisSetLooping(ma_data_source* /*dataSource*/, ma_bool32 /*isLooping*/) {
@@ -167,6 +197,7 @@ ma_result wrapHandle(stb_vorbis* vorbis, int vorbisError, unsigned char* ownedDa
 	stb_vorbis_info info = stb_vorbis_get_info(vorbis);
 	source->vorbis = vorbis;
 	source->ownedData = ownedData;
+	source->cursor = 0;
 	source->channels = static_cast<ma_uint32>(info.channels);
 	source->sampleRate = info.sample_rate;
 
@@ -190,11 +221,10 @@ ma_result onInit(void* /*userData*/, ma_read_proc onRead, ma_seek_proc /*onSeek*
 		const ma_allocation_callbacks* allocationCallbacks, ma_data_source** backend) {
 	/*
 	 * This generic onInit is the path *both* consumers take: the resource manager's streaming one
-	 * (Music), and -- less obviously -- SoundBuffer's up-front full decode, since ma_decode_file
-	 * runs through ma_decoder_init_vfs and therefore through the abstract read/seek callbacks too.
-	 * Only ma_decoder_init_file reaches onInitFile, which nothing in this module calls. Either way
-	 * what we get is abstract read/seek callbacks over an already-opened file -- no path, no FILE*.
-	 * stb_vorbis has no pull-based "arbitrary read callback" API to hand those to directly; its
+	 * (Music), and -- less obviously -- SoundBuffer's up-front full decode, which opens its decoder
+	 * with ma_decoder_init_vfs(_w) and therefore goes through the abstract read/seek callbacks too.
+	 * This backend has no onInitFile at all (see the vtable below). Either way what we get is
+	 * abstract read/seek callbacks over an already-opened file -- no path, no FILE*. stb_vorbis has no pull-based "arbitrary read callback" API to hand those to directly; its
 	 * only openers are stb_vorbis_open_filename/open_memory/open_file(FILE*), and its alternative
 	 * push-data mode is a fundamentally different, harder-to-seek shape. So the compressed .ogg
 	 * bytes (typically 5-10x smaller than the PCM they decode to) are drained into one heap buffer
@@ -202,31 +232,51 @@ ma_result onInit(void* /*userData*/, ma_read_proc onRead, ma_seek_proc /*onSeek*
 	 * path rather than writing a second, seek-capable incremental parser. True incremental
 	 * streaming decode is a documented future enhancement, not implemented here.
 	 *
-	 * That buffer must then be handed to the data source to own, which is what the ma_malloc copy
-	 * below is for: stb_vorbis_open_memory keeps raw pointers into what it is given rather than
-	 * copying it, so the drained bytes have to outlive this function. Reading the std::vector's
-	 * storage directly would leave the decoder pointing into freed memory for every subsequent
-	 * read -- silently, since the freed block usually still holds the right bytes. See
+	 * That buffer must then be handed to the data source to own, which is why it is an ma_malloc
+	 * block passed to wrapHandle: stb_vorbis_open_memory keeps raw pointers into what it is given
+	 * rather than copying it, so the drained bytes have to outlive this function. Draining into a
+	 * local std::vector, as this once did, left the decoder pointing into freed memory for every
+	 * subsequent read -- silently, since the freed block usually still holds the right bytes. See
 	 * tests/VorbisDecoderBufferLifetime.cpp.
+	 *
+	 * The bytes are drained straight into that block, grown by ma_realloc, rather than into a
+	 * std::vector copied over at the end: the copy held the file twice at its peak, plus a memcpy
+	 * of all of it. What this still costs a Music is documented on its constructor: the
+	 * whole compressed file is read into RAM, synchronously, before the first sample plays.
 	 */
-	std::vector<unsigned char> compressed;
-	unsigned char chunk[4096];
+	unsigned char* compressed = nullptr;
+	size_t size = 0;
+	size_t capacity = 0;
 	for (;;) {
+		if (capacity - size < FIRST_READ_SIZE) {
+			const size_t newCapacity = capacity == 0 ? 64 * 1024 : capacity * 2;
+			auto* grown = static_cast<unsigned char*>(ma_realloc(compressed, newCapacity, allocationCallbacks));
+			if (grown == nullptr) {
+				ma_free(compressed, allocationCallbacks);
+				return MA_OUT_OF_MEMORY;
+			}
+			compressed = grown;
+			capacity = newCapacity;
+		}
+
+		/* The first read is kept to one small chunk, so a file refused on its magic below costs
+		 * 4KB of reading, not a whole first block's worth. */
+		const size_t bytesToRead = size == 0 ? FIRST_READ_SIZE : capacity - size;
 		size_t bytesRead = 0;
-		ma_result readResult = onRead(readSeekTellUserData, chunk, sizeof(chunk), &bytesRead);
-		compressed.insert(compressed.end(), chunk, chunk + bytesRead);
+		ma_result readResult = onRead(readSeekTellUserData, compressed + size, bytesToRead, &bytesRead);
+		size += bytesRead;
 
 		/*
 		 * Give up on the first chunk if this is not an Ogg container at all. miniaudio offers a
 		 * custom backend every file *before* its own built-in ones, so without this test a .wav,
-		 * .mp3 or .flac gets read from disk in full and held in memory twice over -- once in this
-		 * vector, once in the ma_malloc copy below -- purely to let stb_vorbis say "not mine".
+		 * .mp3 or .flac gets read from disk in full and held in memory -- twice over, back when the
+		 * drain went through a vector copied at the end -- purely to let stb_vorbis say "not mine".
 		 * Measured on a 16MB flac: 36MB of peak RSS against 19MB with this test in place, plus a
 		 * whole extra pass over the file. Four bytes settle it, and miniaudio seeks the stream back
 		 * to the start before trying the next backend, so bailing here costs the next one nothing.
 		 */
-		if (compressed.size() >= OGG_MAGIC.size()
-				&& !std::equal(OGG_MAGIC.begin(), OGG_MAGIC.end(), compressed.begin())) {
+		if (size >= OGG_MAGIC.size() && !std::equal(OGG_MAGIC.begin(), OGG_MAGIC.end(), compressed)) {
+			ma_free(compressed, allocationCallbacks);
 			return MA_INVALID_FILE;
 		}
 
@@ -239,23 +289,15 @@ ma_result onInit(void* /*userData*/, ma_read_proc onRead, ma_seek_proc /*onSeek*
 		}
 	}
 
-	auto* owned = static_cast<unsigned char*>(ma_malloc(compressed.size(), allocationCallbacks));
-	if (owned == nullptr) {
-		return MA_OUT_OF_MEMORY;
+	/* stb_vorbis takes the length as an int. */
+	if (size > static_cast<size_t>(INT_MAX)) {
+		ma_free(compressed, allocationCallbacks);
+		return MA_TOO_BIG;
 	}
-	std::memcpy(owned, compressed.data(), compressed.size());
 
 	int error = 0;
-	stb_vorbis* vorbis = stb_vorbis_open_memory(owned, static_cast<int>(compressed.size()), &error, nullptr);
-	return wrapHandle(vorbis, error, owned, allocationCallbacks, backend);
-}
-
-ma_result onInitFile(void* /*userData*/, const char* filePath, const ma_decoding_backend_config* /*config*/,
-		const ma_allocation_callbacks* allocationCallbacks, ma_data_source** backend) {
-	int error = 0;
-	/* stb_vorbis keeps its own FILE* here, so there is no caller-side buffer to own. */
-	stb_vorbis* vorbis = stb_vorbis_open_filename(filePath, &error, nullptr);
-	return wrapHandle(vorbis, error, nullptr, allocationCallbacks, backend);
+	stb_vorbis* vorbis = stb_vorbis_open_memory(compressed, static_cast<int>(size), &error, nullptr);
+	return wrapHandle(vorbis, error, compressed, allocationCallbacks, backend);
 }
 
 ma_result onInitMemory(void* /*userData*/, const void* data, size_t dataSize, const ma_decoding_backend_config* /*config*/,
@@ -266,6 +308,9 @@ ma_result onInitMemory(void* /*userData*/, const void* data, size_t dataSize, co
 	 * requires to keep it alive for the decoder's lifetime -- so, unlike onInit's drained stream,
 	 * there is nothing for the data source to own or free here.
 	 */
+	if (dataSize > static_cast<size_t>(INT_MAX)) {
+		return MA_TOO_BIG;
+	}
 	stb_vorbis* vorbis = stb_vorbis_open_memory(static_cast<const unsigned char*>(data), static_cast<int>(dataSize), &error, nullptr);
 	return wrapHandle(vorbis, error, nullptr, allocationCallbacks, backend);
 }
@@ -282,8 +327,11 @@ void onUninit(void* /*userData*/, ma_data_source* backend, const ma_allocation_c
 
 const ma_decoding_backend_vtable stbVorbisDecodingBackendVTable = {
 	onInit,
-	onInitFile,
-	nullptr, /* onInitFileW -- no wide-char path support anywhere else in the engine. */
+	/* No onInitFile/onInitFileW: nothing in this module reaches them (see the header), and
+	 * ma_decoder_init_file(_w) falls back to its VFS path -- hence to onInit -- when they are null,
+	 * so leaving them out loses no file this backend can read. */
+	nullptr,
+	nullptr,
 	onInitMemory,
 	onUninit
 };

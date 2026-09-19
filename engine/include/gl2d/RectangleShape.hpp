@@ -10,7 +10,7 @@
 namespace gl2d {
 
 /**
- * @brief A filled, solid-color rectangle, in the style of SFML's `sf::RectangleShape`.
+ * @brief A filled, solid-color rectangle.
  *
  * Its local bounding box spans from `(0, 0)` to `getSize()`; combine with `Transformable::setOrigin`
  * to rotate or scale around a different pivot (e.g. its center).
@@ -83,8 +83,8 @@ public:
 	 * @brief Sets the outline thickness.
 	 *
 	 * The outline grows outward from the rectangle's edges by this amount, in local units, leaving
-	 * the fill's bounds unchanged -- matching `sf::Shape`. A negative thickness grows the outline
-	 * inward instead. Zero (the default) draws no outline at all.
+	 * the fill's bounds unchanged. A negative thickness grows the outline inward instead. Zero (the
+	 * default) draws no outline at all.
 	 *
 	 * @param newThickness New outline thickness.
 	 */

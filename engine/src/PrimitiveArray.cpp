@@ -39,8 +39,8 @@ void PrimitiveArray::clear() {
 
 Vertex& PrimitiveArray::operator[](std::size_t index) {
 	/* Asserted, not clamped, for the same reason ConvexShape::setPoint is: there is no meaningful
-	 * vertex to return for an out-of-range index, and std::vector/sf::VertexArray make the same
-	 * contract. The assert just makes the documented precondition fail loudly in a debug build. */
+	 * vertex to return for an out-of-range index, and std::vector makes the same contract. The
+	 * assert just makes the documented precondition fail loudly in a debug build. */
 	assert(index < vertices.size());
 
 	/* Conservative: a non-const access might only read through the returned reference, but there is

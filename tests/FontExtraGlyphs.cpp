@@ -120,7 +120,7 @@ static void testFont(const char* label, const std::string& path, const std::set<
 	}
 
 	gl2d::Text text(font, std::u32string(1, renderProbe), 80.0f);
-	gl2d::Vec2 bounds = text.getLocalBounds();
+	gl2d::Vec2 bounds = text.getLocalBounds().getSize();
 	check("render probe has non-zero local bounds", bounds.x > 0.0f && bounds.y > 0.0f);
 
 	window.clear(gl2d::Color::BLACK);

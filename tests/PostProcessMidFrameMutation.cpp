@@ -5,7 +5,7 @@
 #include <memory>
 
 /*
- * Regression test for code-review-before-commit.md section 1.1: a RenderTexture constructed mid-frame
+ * Regression test for section 1.1 of an earlier code review (code-review-before-commit.md, not kept): a RenderTexture constructed mid-frame
  * (here, indirectly, via PostProcessChain::addEffect lazily allocating its ping-pong targets) used to
  * leave the window's own framebuffer bound afterwards instead of restoring whichever target was
  * actually active -- silently redirecting the pending batch into the window, which the final blit then

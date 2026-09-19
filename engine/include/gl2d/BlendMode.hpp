@@ -4,13 +4,12 @@
 namespace gl2d {
 
 /**
- * @brief How a draw's color combines with what's already in the framebuffer, in the style of
- * SFML's `sf::BlendMode`.
+ * @brief How a draw's color combines with what's already in the framebuffer.
  *
  * Conceptually `equation(sourceFactor * source, destinationFactor * destination)`, applied
  * independently to the color and alpha channels. `RenderWindow` keeps `GL_BLEND` enabled at all
  * times and expresses "no blending" as `BlendMode::NONE` (the source replaces the destination
- * outright) rather than disabling it, matching SFML.
+ * outright) rather than disabling it.
  *
  * A quad batch shares a single draw call, so it can only carry one blend mode: `RenderWindow`
  * flushes the pending batch whenever an incoming quad's blend mode differs from the one already

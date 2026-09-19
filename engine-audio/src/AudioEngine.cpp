@@ -1,5 +1,5 @@
 #include "gl2d/AudioEngine.hpp"
-#include "gl2d/StbVorbisDecodingBackend.hpp"
+#include "StbVorbisDecodingBackend.hpp"
 
 #include <miniaudio.h>
 
@@ -134,7 +134,9 @@ AudioEngine::~AudioEngine() {
 }
 
 void AudioEngine::shutdown() {
-	/* Engine first: its device runs on context and its sounds decode through resourceManager. */
+	/* Engine first: its device runs on context and its sounds decode through resourceManager. Then
+	 * context before resourceManager, since the context logs through resourceManager's ma_log
+	 * (contextConfig.pLog in the constructor). */
 	if (engine != nullptr) {
 		ma_engine_uninit(engine);
 		delete engine;
@@ -191,7 +193,16 @@ std::string AudioEngine::getDevice() const {
 			return candidate.name;
 		}
 	}
-	return std::string(device->playback.name);
+
+	/* No match: a backend that flags no device as the default. device->playback.name is only worth
+	 * returning if it is also a name the list carries -- otherwise it can be a placeholder such as
+	 * "Default Playback Device", which the constructor would not recognise, breaking the promise
+	 * that this name round-trips. */
+	const std::string reportedName(device->playback.name);
+	const bool listed = std::any_of(devices.begin(), devices.end(), [&reportedName](const NamedDevice& candidate) {
+		return candidate.name == reportedName;
+	});
+	return listed ? reportedName : std::string();
 }
 
 void AudioEngine::setVolume(float volume) {

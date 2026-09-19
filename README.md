@@ -107,6 +107,117 @@ build):
 alongside specific engine changes — see `tests/README.md` for how to run them and what each
 one covers.
 
+## Consuming `gl2d` from another project
+
+This repo provides no `install()`/`find_package()` rule: the intended way to consume it is to
+`add_subdirectory()` the repo from an external project's `CMakeLists.txt` (see the comment in
+`engine-audio/CMakeLists.txt` about this).
+
+This approach is **the same on Linux and on Windows**: `add_subdirectory` and
+`target_link_libraries` are standard CMake mechanisms, and GL/X11 (Linux) or opengl32/gdi32
+(Windows) linkage is handled automatically by `glfw`/`glad`'s CMake targets — no `-l...` flag to
+add by hand. Only the absolute path and the PATH section further down differ by OS.
+
+### Example: a project in `d:\temp` (Windows) or `~/temp` (Linux)
+
+#### `CMakeLists.txt`
+
+```cmake
+cmake_minimum_required(VERSION 3.16)
+project(mygame LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# Windows:
+add_subdirectory(D:/Dev/eclipse-workspace-wx2/ogl ogl-build)
+# Linux, equivalent path, e.g.:
+# add_subdirectory(/home/me/dev/ogl ogl-build)
+
+add_executable(mygame src/Main.cpp)
+target_link_libraries(mygame PRIVATE engine)
+# if audio is needed:
+# target_link_libraries(mygame PRIVATE engine-audio)
+```
+
+- `add_subdirectory(<source_path> <build_dir_name>)`'s 2nd argument is mandatory here because the
+  source path is outside the current project's tree — CMake needs an unambiguous build
+  subdirectory name.
+- This also configures **all** of the `ogl` repo's `examples/*`, since its root
+  `CMakeLists.txt` adds them unconditionally. That slows the build down but doesn't break
+  anything. Avoiding it would require making those `add_subdirectory` calls optional in the
+  `ogl` repo (e.g. `option(OGL_BUILD_EXAMPLES ...)`) — a change to make in `ogl`, not on the
+  consumer side.
+- `target_link_libraries(... engine)` propagates the public headers
+  (`target_include_directories(engine PUBLIC include)`), so on the client side:
+  `#include <gl2d/Gl2d.hpp>`.
+
+#### `d:\temp\src\Main.cpp`
+
+```cpp
+#include <gl2d/Gl2d.hpp>
+
+int main() {
+    gl2d::RenderWindow window;
+    window.create({800, 600, "My game"});
+
+    while (window.isOpen()) {
+        while (auto event = window.pollEvent()) {
+            if (event->is<gl2d::Event::Closed>())
+                window.close();
+        }
+        window.clear();
+        window.display();
+    }
+}
+```
+
+#### Build
+
+```bash
+# Windows
+cmake -S d:/temp -B d:/temp/build -DCMAKE_BUILD_TYPE=Debug
+cmake --build d:/temp/build -j
+
+# Linux — identical, adapting the paths
+cmake -S ~/temp -B ~/temp/build -DCMAKE_BUILD_TYPE=Debug
+cmake --build ~/temp/build -j"$(nproc)"
+```
+
+On Linux, GLFW needs the usual X11/Wayland dev packages installed on the system (the same ones
+needed to build `ogl` itself); nothing specific to this guide.
+
+### Windows/MSYS2 only: runtime PATH
+
+This section doesn't apply to Linux, where `fopen`/library loading doesn't have this
+multiple-C++-runtime pitfall.
+
+As for the `tests/` executables (see `CLAUDE.md`), `C:\msys64\ucrt64\bin` needs to be at the
+head of `PATH` before launching the compiled executable — otherwise it can load the C++ runtime
+bundled by Git for Windows (`C:\Program Files\Git\mingw64\bin`) instead of UCRT's, which crashes
+on startup with no obvious relation to `gl2d`.
+
+```bash
+export PATH="/c/msys64/ucrt64/bin:$PATH"
+```
+
+### Alternative: git submodule
+
+Rather than hardcoding an absolute path to `D:\Dev\eclipse-workspace-wx2\ogl`, `ogl` can be added
+as a git submodule in the consuming project:
+
+```bash
+git submodule add <ogl-repo-url> libs/ogl
+```
+
+then in the project's `CMakeLists.txt`:
+
+```cmake
+add_subdirectory(libs/ogl)
+```
+
+More portable if the project needs to be cloned on another machine or shared.
+
 ## Project layout
 
 ```

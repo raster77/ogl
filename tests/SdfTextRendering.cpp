@@ -88,7 +88,7 @@ int main() {
 
 	std::printf("Local bounds:\n");
 	gl2d::SdfText text(font, "H", 160.0f);
-	gl2d::Vec2 bounds = text.getLocalBounds();
+	gl2d::Vec2 bounds = text.getLocalBounds().getSize();
 	float scale = 160.0f / gl2d::SdfFont::BAKED_PIXEL_HEIGHT;
 	check("width matches 'H' advance * scale",
 			std::fabs(bounds.x - font->getGlyph('H')->advance * scale) < 1.0f);

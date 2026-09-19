@@ -10,8 +10,7 @@ namespace gl2d {
 class Shader;
 
 /**
- * @brief Extra per-draw state passed to `RenderWindow::draw`, in the style of SFML's
- * `sf::RenderStates`.
+ * @brief Extra per-draw state passed to `RenderWindow::draw`.
  *
  * A quad drawn with a custom shader (`RectangleShape`/`Sprite`) samples its texture through
  * `uniform sampler2D u_Texture;`, bound at unit 0, and consumes `uniform mat4 u_ViewProjection;`

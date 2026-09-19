@@ -338,6 +338,65 @@ public:
 	}
 
 	/**
+	 * @brief Multiplies this matrix by another one, both restricted to the XY plane.
+	 *
+	 * Specialization of `multiply(const Mat4&)` for two 2D affine matrices -- an upper-left 2x2 block,
+	 * a translation in `x`/`y`, and identity everywhere else (a `z` row and column of `(0, 0, 1, 0)`,
+	 * a last row of `(0, 0, 0, 1)`) -- which is every matrix `Transformable` and `Transform` build.
+	 * Their product only changes those six values, so this does twelve multiplications where the
+	 * general product does sixty-four; `Transformable::getGlobalTransform` runs one per ancestor on
+	 * every draw of a parented shape.
+	 *
+	 * A matrix outside that shape (a projection, a nonzero `z` translation) gets a wrong result, not
+	 * an approximate one: use `multiply` for those.
+	 *
+	 * @param other 2D affine matrix to multiply with, applied first.
+	 * @return The resulting matrix, equal to `(*this) * other` for two such matrices.
+	 */
+	constexpr Mat4 multiplyAffine2D(const Mat4& other) const {
+		const float* a = elements;
+		const float* b = other.elements;
+		Mat4 result = *this;
+
+		result.elements[0] = a[0] * b[0] + a[4] * b[1];
+		result.elements[1] = a[1] * b[0] + a[5] * b[1];
+		result.elements[4] = a[0] * b[4] + a[4] * b[5];
+		result.elements[5] = a[1] * b[4] + a[5] * b[5];
+		result.elements[12] = a[0] * b[12] + a[4] * b[13] + a[12];
+		result.elements[13] = a[1] * b[12] + a[5] * b[13] + a[13];
+
+		return result;
+	}
+
+	/**
+	 * @brief Inverts this matrix, restricted to the XY plane.
+	 *
+	 * Same 2D affine assumption as `multiplyAffine2D`, which is what makes a closed-form inverse of the
+	 * 2x2 block plus a translation enough, with no general 4x4 inversion. Its use is bringing a world
+	 * point back into a shape's local space, for an exact hit-test where `getGlobalBounds`' axis-aligned
+	 * box would also accept a rotated shape's empty corners -- see `Transform::getInverse`.
+	 *
+	 * @return The inverse matrix, or the identity if this one is not invertible (a zero scale on an
+	 * axis).
+	 */
+	constexpr Mat4 inverseAffine2D() const {
+		float determinant = elements[0] * elements[5] - elements[4] * elements[1];
+		if (determinant == 0.0f) {
+			return Mat4::identity();
+		}
+
+		Mat4 result = *this;
+		result.elements[0] = elements[5] / determinant;
+		result.elements[1] = -elements[1] / determinant;
+		result.elements[4] = -elements[4] / determinant;
+		result.elements[5] = elements[0] / determinant;
+		result.elements[12] = -(result.elements[0] * elements[12] + result.elements[4] * elements[13]);
+		result.elements[13] = -(result.elements[1] * elements[12] + result.elements[5] * elements[13]);
+
+		return result;
+	}
+
+	/**
 	 * @brief Transforms a vector by this matrix.
 	 *
 	 * @param vector Vector to transform.

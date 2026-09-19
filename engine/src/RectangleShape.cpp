@@ -25,7 +25,7 @@ FloatRect RectangleShape::getGlobalBounds() const {
 	Vec2 boundsMin, boundsMax;
 	transformAabb(getGlobalTransform(), Vec2(-grow, -grow), size + Vec2(grow, grow), boundsMin, boundsMax);
 
-	return FloatRect(boundsMin.x, boundsMin.y, boundsMax.x - boundsMin.x, boundsMax.y - boundsMin.y);
+	return FloatRect::fromMinMax(boundsMin, boundsMax);
 }
 
 void RectangleShape::setColor(const Color& newColor) {

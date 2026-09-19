@@ -11,8 +11,7 @@
 namespace gl2d {
 
 /**
- * @brief A filled, solid-color circle approximated by a triangle fan, in the style of SFML's
- * `sf::CircleShape`.
+ * @brief A filled, solid-color circle approximated by a triangle fan.
  *
  * Its local bounding box spans from `(0, 0)` to `(2 * getRadius(), 2 * getRadius())`, with the
  * circle centered at `(getRadius(), getRadius())`; combine with `Transformable::setOrigin` to
@@ -107,8 +106,8 @@ public:
 	 * @brief Sets the outline thickness.
 	 *
 	 * The outline grows outward from the circle's rim by this amount, in local units, leaving the
-	 * fill's radius unchanged -- matching `sf::Shape`. A negative thickness grows the outline inward
-	 * instead. Zero (the default) draws no outline at all.
+	 * fill's radius unchanged. A negative thickness grows the outline inward instead. Zero (the
+	 * default) draws no outline at all.
 	 *
 	 * @param newThickness New outline thickness.
 	 */

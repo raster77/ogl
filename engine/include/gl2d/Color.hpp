@@ -8,7 +8,7 @@
 namespace gl2d {
 
 /**
- * @brief An RGBA color with 8-bit channels, in the style of SFML's `sf::Color`.
+ * @brief An RGBA color with 8-bit channels.
  */
 class Color {
 public:

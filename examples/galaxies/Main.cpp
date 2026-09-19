@@ -385,14 +385,14 @@ int main() {
 		labels.emplace_back(font, galaxies[i]->name(), 22.0f);
 		labels[i].setColor(gl2d::Color(205, 205, 215));
 		labels[i].setPosition(gl2d::Vec2(
-				centers[i].x - labels[i].getLocalBounds().x / 2.0f, centers[i].y - GALAXY_RADIUS - 46.0f));
+				centers[i].x - labels[i].getLocalBounds().width / 2.0f, centers[i].y - GALAXY_RADIUS - 46.0f));
 	}
 
 	const float FPS_TEXT_MARGIN = 30.0f;
 	gl2d::Text fpsText(font, "FPS: --", 22.0f);
 	fpsText.setColor(gl2d::Color(205, 205, 215));
 	fpsText.setPosition(gl2d::Vec2(
-			static_cast<float>(window.getWidth()) - fpsText.getLocalBounds().x - FPS_TEXT_MARGIN, FPS_TEXT_MARGIN));
+			static_cast<float>(window.getWidth()) - fpsText.getLocalBounds().width - FPS_TEXT_MARGIN, FPS_TEXT_MARGIN));
 
 	gl2d::Clock frameClock;
 	float fpsAccumulator = 0.0f;
@@ -419,7 +419,7 @@ int main() {
 			int fps = static_cast<int>(std::round(static_cast<float>(fpsFrameCount) / fpsAccumulator));
 			fpsText.setString("FPS: " + std::to_string(fps));
 			fpsText.setPosition(gl2d::Vec2(
-					static_cast<float>(window.getWidth()) - fpsText.getLocalBounds().x - FPS_TEXT_MARGIN,
+					static_cast<float>(window.getWidth()) - fpsText.getLocalBounds().width - FPS_TEXT_MARGIN,
 					FPS_TEXT_MARGIN));
 
 			fpsAccumulator = 0.0f;

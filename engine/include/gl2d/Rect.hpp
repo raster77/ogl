@@ -8,7 +8,7 @@
 namespace gl2d {
 
 /**
- * @brief An axis-aligned pixel rectangle, in the style of SFML's `sf::IntRect`.
+ * @brief An axis-aligned pixel rectangle.
  *
  * Addresses a sub-region of a `Texture2D` in texel space -- e.g. `Sprite::setTextureRect` -- rather
  * than the normalized [0, 1] coordinates `RenderWindow::drawQuad` takes directly. Also used for
@@ -51,11 +51,15 @@ public:
 };
 
 /**
- * @brief An axis-aligned floating-point rectangle, in the style of SFML's `sf::FloatRect`.
+ * @brief An axis-aligned floating-point rectangle.
  *
  * The world-space hit-test/collision primitive for the engine's shapes -- see
  * `RectangleShape::getGlobalBounds`, `Sprite::getGlobalBounds`, `CircleShape::getGlobalBounds`,
- * `ConvexShape::getGlobalBounds` and `NinePatchSprite::getGlobalBounds`. Unlike `IntRect`, a
+ * `ConvexShape::getGlobalBounds`, `NinePatchSprite::getGlobalBounds`, `Text::getGlobalBounds` and
+ * `SdfText::getGlobalBounds` -- and the local layout box `Text`/`SdfText::getLocalBounds` return.
+ * An axis-aligned box is conservative for a rotated shape (its empty corners are "inside"); for an
+ * exact test, bring the point into the shape's local space with `Transform::getInverse` first.
+ * Unlike `IntRect`, a
  * negative width/height carries no "flip" meaning here: `contains`/`intersects` normalize each
  * rect's edges internally, so which corner `left`/`top` names never affects the result.
  */
@@ -79,6 +83,17 @@ public:
 			left(left), top(top), width(width), height(height) {
 	}
 
+	/**
+	 * @brief Builds a rect from two opposite corners.
+	 *
+	 * @param min Top-left corner.
+	 * @param max Bottom-right corner.
+	 * @return The rect spanning `min` to `max`.
+	 */
+	static constexpr FloatRect fromMinMax(const Vec2& min, const Vec2& max) {
+		return FloatRect(min.x, min.y, max.x - min.x, max.y - min.y);
+	}
+
 	/** @brief Left edge. */
 	float left;
 
@@ -90,6 +105,24 @@ public:
 
 	/** @brief Height; may be negative, see the class documentation. */
 	float height;
+
+	/**
+	 * @brief Gets the rect's position.
+	 *
+	 * @return `(left, top)`.
+	 */
+	constexpr Vec2 getPosition() const {
+		return Vec2(left, top);
+	}
+
+	/**
+	 * @brief Gets the rect's size.
+	 *
+	 * @return `(width, height)`.
+	 */
+	constexpr Vec2 getSize() const {
+		return Vec2(width, height);
+	}
 
 	/**
 	 * @brief Tells whether a point lies within this rectangle.
