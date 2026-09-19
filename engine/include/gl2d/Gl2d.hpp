@@ -35,6 +35,7 @@
 #include "gl2d/RenderStates.hpp"
 #include "gl2d/RenderTexture.hpp"
 #include "gl2d/RenderWindow.hpp"
+#include "gl2d/ResourceManager.hpp"
 #include "gl2d/SdfFont.hpp"
 #include "gl2d/SdfText.hpp"
 #include "gl2d/Shader.hpp"
