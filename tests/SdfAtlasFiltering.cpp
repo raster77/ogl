@@ -142,7 +142,10 @@ int main() {
 			mipped.ink, mipped.opaque, 100.0 * (mipped.ink - bitmap.ink) / bitmap.ink);
 
 	check("mipmapping visibly erodes the same string", mipped.ink < 0.85 * bitmap.ink);
-	check("mipmapping leaves no fully-opaque pixel at all", mipped.opaque == 0);
+	/* Relative, not "== 0": how many pixels survive at full coverage depends on the driver's
+	 * mip filtering (0 on the original machine, 3 against 23 on another), but losing most of
+	 * them is the erosion itself. */
+	check("mipmapping leaves almost no fully-opaque pixel", mipped.opaque * 4 < sdf.opaque);
 	check("mipmapping is also the less stable of the two under motion",
 			spreadWithout < 0.5 * spreadWith);
 
