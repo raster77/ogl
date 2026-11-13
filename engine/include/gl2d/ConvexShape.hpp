@@ -1,6 +1,8 @@
 #ifndef CONVEXSHAPE_HPP_
 #define CONVEXSHAPE_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Color.hpp"
 #include "gl2d/Drawable.hpp"
 #include "gl2d/Math.hpp"
@@ -26,7 +28,7 @@ namespace gl2d {
  * draws whatever a triangle fan from point 0 happens to produce, which is usually not the shape a
  * caller intended.
  */
-class ConvexShape : public Drawable, public Transformable {
+class GL2D_API ConvexShape : public Drawable, public Transformable {
 public:
 	/**
 	 * @brief Builds a convex polygon with the given number of points, all at the local origin
@@ -132,7 +134,7 @@ public:
 
 protected:
 	/**
-	 * @brief Submits this polygon's outline (if set) and fill to the render window.
+	 * @brief Submits this polygon's fill, then its outline (if set), to the render window.
 	 *
 	 * @param target Render window this shape is being drawn into.
 	 * @param states Extra per-draw state (e.g. a custom shader) to draw with.

@@ -224,13 +224,15 @@ void ConvexShape::draw(RenderWindow& target, const RenderStates& states) const {
 		return;
 	}
 
+	target.drawPrimitives(transform, cachedFillVertices.data(), cachedFillVertices.size(),
+			PrimitiveType::TriangleFan, states.shader, states.blendMode);
+
+	/* Drawn after the fill, as in SFML: an inward (negative) ring lies inside the fill and would
+	 * otherwise be covered by it entirely. */
 	if (outlineThickness != 0.0f) {
 		target.drawPrimitives(transform, cachedOutlineVertices.data(), cachedOutlineVertices.size(),
 				PrimitiveType::TriangleStrip, states.shader, states.blendMode);
 	}
-
-	target.drawPrimitives(transform, cachedFillVertices.data(), cachedFillVertices.size(),
-			PrimitiveType::TriangleFan, states.shader, states.blendMode);
 }
 
 } /* namespace gl2d */

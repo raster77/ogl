@@ -1,6 +1,8 @@
 #ifndef PATH2D_HPP_
 #define PATH2D_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Math.hpp"
 
 #include <cstddef>
@@ -34,7 +36,7 @@ namespace gl2d {
  * own path) rather than kept as retained commands, so a `Path2D` cannot be losslessly serialized
  * back out as SVG-style path data either.
  */
-class Path2D {
+class GL2D_API Path2D {
 public:
 	/**
 	 * @brief One subpath: a run of local-space points started by `moveTo`/`rect` or (if the path
@@ -267,7 +269,7 @@ private:
  * @param counterclockwise `true` to sweep the decreasing-angle way.
  * @return Points along the arc, from `startAngle` to `endAngle` inclusive.
  */
-std::vector<Vec2> buildEllipseArcPoints(float x, float y, float radiusX, float radiusY,
+GL2D_API std::vector<Vec2> buildEllipseArcPoints(float x, float y, float radiusX, float radiusY,
 		float rotation, float startAngle, float endAngle, bool counterclockwise);
 
 /**
@@ -279,7 +281,7 @@ std::vector<Vec2> buildEllipseArcPoints(float x, float y, float radiusX, float r
  * @param p2 End point.
  * @return Points from just after `p0` to `p2` inclusive.
  */
-std::vector<Vec2> buildQuadraticBezierPoints(const Vec2& p0, const Vec2& p1, const Vec2& p2);
+GL2D_API std::vector<Vec2> buildQuadraticBezierPoints(const Vec2& p0, const Vec2& p1, const Vec2& p2);
 
 /**
  * @brief Samples a cubic Bezier curve into a point list, excluding its start point (the caller's
@@ -291,7 +293,7 @@ std::vector<Vec2> buildQuadraticBezierPoints(const Vec2& p0, const Vec2& p1, con
  * @param p3 End point.
  * @return Points from just after `p0` to `p3` inclusive.
  */
-std::vector<Vec2> buildCubicBezierPoints(const Vec2& p0, const Vec2& p1, const Vec2& p2,
+GL2D_API std::vector<Vec2> buildCubicBezierPoints(const Vec2& p0, const Vec2& p1, const Vec2& p2,
 		const Vec2& p3);
 
 } /* namespace gl2d */

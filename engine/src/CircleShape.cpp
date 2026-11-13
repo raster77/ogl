@@ -1,9 +1,11 @@
 #include "gl2d/CircleShape.hpp"
 
+#include "gl2d/PrimitiveArray.hpp"
 #include "gl2d/RenderStates.hpp"
 #include "gl2d/RenderWindow.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace gl2d {
 
@@ -69,17 +71,32 @@ float CircleShape::getOutlineThickness() const {
 void CircleShape::draw(RenderWindow& target, const RenderStates& states) const {
 	Mat4 transform = getGlobalTransform();
 
-	if (outlineThickness != 0.0f) {
-		/* A second, larger circle drawn behind the fill, sharing its center: drawCircle derives its
-		 * local center from the radius it's given (radius, radius), so the local offset below shifts
-		 * that derived center back by outlineThickness on each axis to line it up with the fill's. */
-		Mat4 outlineTransform =
-				transform * Mat4::translate(Vec3(-outlineThickness, -outlineThickness, 0.0f));
-		target.drawCircle(outlineTransform, radius + outlineThickness, pointCount, outlineColor,
-				states.shader, states.blendMode);
+	target.drawCircle(transform, radius, pointCount, color, states.shader, states.blendMode);
+
+	if (outlineThickness == 0.0f || pointCount < 3) {
+		return;
 	}
 
-	target.drawCircle(transform, radius, pointCount, color, states.shader, states.blendMode);
+	/* The outline is a ring drawn over the fill, as in SFML -- never a larger disc behind it: an
+	 * inward (negative) outline would then be entirely covered by the fill, and a translucent fill
+	 * would show the outline color across its whole interior. The ring runs from the fill's rim out
+	 * to radius + thickness, or in to radius - |thickness| (clamped at the center). Its rim points
+	 * use the same angles as drawCircle's fan, so both edges line up exactly. */
+	float outerRadius = radius + std::max(outlineThickness, 0.0f);
+	float innerRadius = std::max(radius - std::max(-outlineThickness, 0.0f), 0.0f);
+	Vec2 center(radius, radius);
+
+	outlineVertices.clear();
+	outlineVertices.reserve(2 * (static_cast<std::size_t>(pointCount) + 1));
+	for (uint32_t i = 0; i <= pointCount; ++i) {
+		float angle = (static_cast<float>(i % pointCount) / static_cast<float>(pointCount)) * 2.0f * PI;
+		Vec2 direction(std::cos(angle), std::sin(angle));
+		outlineVertices.emplace_back(center + direction * innerRadius, outlineColor);
+		outlineVertices.emplace_back(center + direction * outerRadius, outlineColor);
+	}
+
+	target.drawPrimitives(transform, outlineVertices.data(), outlineVertices.size(),
+			PrimitiveType::TriangleStrip, states.shader, states.blendMode);
 }
 
 } /* namespace gl2d */

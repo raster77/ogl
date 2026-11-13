@@ -1,6 +1,8 @@
 #ifndef IMAGEDATA_HPP_
 #define IMAGEDATA_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include <cstdint>
 #include <vector>
 
@@ -23,7 +25,7 @@ namespace gl2d {
  * there is no bounds-checked pixel accessor, so an out-of-range index is the caller's own mistake to
  * avoid, the same trust `Texture2D::setData`'s raw buffer already extends to a caller.
  */
-class ImageData {
+class GL2D_API ImageData {
 public:
 	/**
 	 * @brief Allocates a fully transparent (every byte zero) pixel buffer.

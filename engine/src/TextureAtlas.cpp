@@ -70,6 +70,20 @@ bool TextureAtlas::place(const std::string& name, uint32_t width, uint32_t heigh
 }
 
 bool TextureAtlas::addPixels(const std::string& name, const uint8_t* rgba, uint32_t width, uint32_t height) {
+	/* Checked before place() reserves anything. Past these, setSubData's only remaining failure modes
+	 * (a rectangle off the texture, a size mismatch) cannot happen: place() keeps the rectangle inside
+	 * the atlas and the size is computed from it. So a region is only ever recorded for pixels that
+	 * really were uploaded. */
+	if (!texture->isValid()) {
+		std::cerr << "[gl2d] TextureAtlas::addImage: the atlas texture failed to allocate, \"" << name
+				<< "\" was not added" << std::endl;
+		return false;
+	}
+	if (!rgba) {
+		std::cerr << "[gl2d] TextureAtlas::addImage: \"" << name << "\" has no pixel data" << std::endl;
+		return false;
+	}
+
 	IntRect rect;
 	if (!place(name, width, height, rect)) {
 		return false;

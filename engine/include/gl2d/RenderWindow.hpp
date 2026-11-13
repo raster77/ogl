@@ -1,6 +1,8 @@
 #ifndef RENDERWINDOW_HPP_
 #define RENDERWINDOW_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/BlendMode.hpp"
 #include "gl2d/Buffer.hpp"
 #include "gl2d/Color.hpp"
@@ -34,7 +36,7 @@ namespace gl2d {
 /**
  * @brief Construction parameters for a RenderWindow.
  */
-struct WindowProps {
+struct GL2D_API WindowProps {
 	/** @brief Window title, shown in the title bar. */
 	std::string title;
 
@@ -94,7 +96,7 @@ struct WindowProps {
  * `CircleShape`) issues its own draw call; both respect the order `draw` was called in, flushing
  * the quad batch first whenever a circle is drawn in between.
  */
-class RenderWindow {
+class GL2D_API RenderWindow {
 public:
 	/**
 	 * @brief Largest number of points a circle's outline can be approximated with.
@@ -615,6 +617,23 @@ public:
 			const std::shared_ptr<Shader>& customShader = nullptr,
 			const BlendMode& blendMode = BlendMode::ALPHA,
 			const Vec2& texCoordMin = Vec2(0.0f, 0.0f), const Vec2& texCoordMax = Vec2(1.0f, 1.0f));
+
+	/**
+	 * @brief Draws one post-processing pass: a `size` quad at the origin, sampling `texture` through
+	 * `shader`, in `BlendMode::NONE`, issued before this returns.
+	 *
+	 * Unlike `drawQuad`, the draw call is never deferred into the quad batch, even when called from
+	 * inside a `Drawable`'s `draw`. A pass sets its uniforms and binds its extra inputs on units 1+
+	 * right before submitting, then changes them again for the next pass: a deferred draw would read
+	 * the next pass's values instead (a two-pass blur turned into a one-axis one). Every effect in
+	 * `engine/` submits through this, so `run(...)` behaves the same wherever it is called from.
+	 *
+	 * @param size Width and height of the pass, normally the destination target's.
+	 * @param texture Texture bound to unit 0 (`u_Texture`); `Texture2D::arePixelsFlipped` is applied.
+	 * @param shader Shader to draw with; an empty or invalid pointer draws nothing.
+	 */
+	void drawPass(const Vec2& size, const std::shared_ptr<Texture2D>& texture,
+			const std::shared_ptr<Shader>& shader);
 
 	/**
 	 * @brief Low-level submission of a filled circle, used by `CircleShape`.

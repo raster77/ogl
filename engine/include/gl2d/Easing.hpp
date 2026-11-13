@@ -1,6 +1,8 @@
 #ifndef EASING_HPP_
 #define EASING_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 namespace gl2d {
 
 /**
@@ -60,7 +62,7 @@ enum class Easing {
  * [0, 1] too -- an overshooting curve added later (`Back`/`Elastic`/`Bounce`) would not preserve that.
  * @return The eased progress ratio.
  */
-float applyEasing(Easing easing, float t);
+GL2D_API float applyEasing(Easing easing, float t);
 
 } /* namespace gl2d */
 

@@ -1,6 +1,8 @@
 #ifndef SPRITESHEET_HPP_
 #define SPRITESHEET_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Rect.hpp"
 #include "gl2d/Texture.hpp"
 
@@ -21,7 +23,7 @@ namespace gl2d {
  * can be used on the same sheet at once. Produces `IntRect`s for `Sprite::setTextureRect` -- it does
  * not draw anything itself, and needs no changes to `RenderWindow`.
  */
-class SpriteSheet {
+class GL2D_API SpriteSheet {
 public:
 	/**
 	 * @brief Builds a sheet over a texture cut into a uniform grid of frames.

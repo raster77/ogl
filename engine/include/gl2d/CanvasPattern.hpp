@@ -1,6 +1,8 @@
 #ifndef CANVASPATTERN_HPP_
 #define CANVASPATTERN_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Math.hpp"
 #include "gl2d/Texture.hpp"
 
@@ -59,7 +61,7 @@ enum class PatternRepetition {
  * pattern independently of the shape it fills (`CanvasPattern::setTransform`); this smaller surface
  * has no equivalent -- a pattern always tiles at its image's native size and orientation.
  */
-class CanvasPattern {
+class GL2D_API CanvasPattern {
 public:
 	/**
 	 * @brief Builds a pattern from a texture and a repetition mode.

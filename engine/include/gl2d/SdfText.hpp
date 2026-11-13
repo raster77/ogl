@@ -1,6 +1,8 @@
 #ifndef SDFTEXT_HPP_
 #define SDFTEXT_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Color.hpp"
 #include "gl2d/Drawable.hpp"
 #include "gl2d/Rect.hpp"
@@ -34,7 +36,7 @@ namespace gl2d {
  * string costs, then, is one draw call, plus one more for whatever was batched before it: two
  * `SdfText` in a row are two draw calls, not one.
  */
-class SdfText : public Drawable, public Transformable {
+class GL2D_API SdfText : public Drawable, public Transformable {
 public:
 	/**
 	 * @brief Builds an empty text with no font set.

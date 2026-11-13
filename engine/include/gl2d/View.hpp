@@ -1,6 +1,8 @@
 #ifndef VIEW_HPP_
 #define VIEW_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Math.hpp"
 
 namespace gl2d {
@@ -11,7 +13,7 @@ namespace gl2d {
  * Uses a screen-like coordinate system: for a view with no rotation, `getCenter() - getSize() / 2`
  * is the top-left corner and Y grows downward.
  */
-class View {
+class GL2D_API View {
 public:
 	/**
 	 * @brief Builds a default view: a 1000x1000 area whose top-left corner is (0, 0), no rotation.

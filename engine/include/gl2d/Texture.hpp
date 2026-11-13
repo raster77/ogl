@@ -1,6 +1,8 @@
 #ifndef TEXTURE_HPP_
 #define TEXTURE_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Rect.hpp"
 
 #include <cstdint>
@@ -18,7 +20,7 @@ namespace gl2d {
  * that context to still exist: destroy every `Texture2D` before the `RenderWindow` that owns the
  * context -- declaring it after the window is enough, since destruction runs in reverse order.
  */
-class Texture2D {
+class GL2D_API Texture2D {
 public:
 	/**
 	 * @brief Pixel format an empty texture is allocated with.

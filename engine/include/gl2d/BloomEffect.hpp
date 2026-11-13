@@ -1,6 +1,8 @@
 #ifndef BLOOMEFFECT_HPP_
 #define BLOOMEFFECT_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/BlurEffect.hpp"
 #include "gl2d/PostProcessEffect.hpp"
 #include "gl2d/RenderTexture.hpp"
@@ -42,7 +44,7 @@ class Texture2D;
  * caller uses to bloom a texture directly, or what a future effect composing `BloomEffect`
  * the way this class composes `BlurEffect` would call.
  */
-class BloomEffect : public PostProcessEffect {
+class GL2D_API BloomEffect : public PostProcessEffect {
 public:
 	/**
 	 * @brief Builds the bright-pass, blur and composite shaders.

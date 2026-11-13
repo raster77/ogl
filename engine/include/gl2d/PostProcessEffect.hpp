@@ -1,6 +1,8 @@
 #ifndef POSTPROCESSEFFECT_HPP_
 #define POSTPROCESSEFFECT_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include <memory>
 
 namespace gl2d {
@@ -30,7 +32,7 @@ class Texture2D;
  * `apply` is `protected` with `PostProcessChain` as a `friend`, so only a chain can run an effect --
  * the same access pattern `Drawable` uses with `RenderWindow`.
  */
-class PostProcessEffect {
+class GL2D_API PostProcessEffect {
 public:
 	virtual ~PostProcessEffect() = default;
 

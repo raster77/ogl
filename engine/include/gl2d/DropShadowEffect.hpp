@@ -1,6 +1,8 @@
 #ifndef DROPSHADOWEFFECT_HPP_
 #define DROPSHADOWEFFECT_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/BlurEffect.hpp"
 #include "gl2d/Color.hpp"
 #include "gl2d/Math.hpp"
@@ -43,7 +45,7 @@ class Texture2D;
  * `examples/dropshadow/Main.cpp` does) or for a future compositing effect that owns a
  * `DropShadowEffect` to run it.
  */
-class DropShadowEffect : public PostProcessEffect {
+class GL2D_API DropShadowEffect : public PostProcessEffect {
 public:
 	/**
 	 * @brief Builds the silhouette and composite shaders, and the internal blur pass.

@@ -1,6 +1,8 @@
 #ifndef CANVAS_HPP_
 #define CANVAS_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/CanvasGradient.hpp"
 #include "gl2d/CanvasPattern.hpp"
 #include "gl2d/Color.hpp"
@@ -304,7 +306,7 @@ enum class TextBaseline {
  * - **`rotate` takes radians**, not degrees -- the one place this engine departs from
  *   `Transformable::rotate`'s degrees, to match the real API's `ctx.rotate(radians)` exactly.
  */
-class Canvas {
+class GL2D_API Canvas {
 public:
 	/**
 	 * @brief Binds a canvas to a render window.
@@ -1702,7 +1704,7 @@ private:
  * @return Triangle corners, three `Vec2` per triangle, winding order unspecified; empty if `outer`
  * has fewer than 3 usable points.
  */
-std::vector<Vec2> triangulatePolygonWithHoles(const std::vector<Vec2>& outer,
+GL2D_API std::vector<Vec2> triangulatePolygonWithHoles(const std::vector<Vec2>& outer,
 		const std::vector<const std::vector<Vec2>*>& holes);
 
 } /* namespace gl2d */

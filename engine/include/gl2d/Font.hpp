@@ -1,6 +1,8 @@
 #ifndef FONT_HPP_
 #define FONT_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Math.hpp"
 #include "gl2d/Texture.hpp"
 
@@ -31,7 +33,7 @@ namespace gl2d {
  * destruction-order rule as any `Texture2D`: destroy every `Font` before the `RenderWindow` that owns
  * the context.
  */
-class Font {
+class GL2D_API Font {
 public:
 	/** @brief First codepoint baked into the atlas (`' '`). */
 	static constexpr char32_t FIRST_CODEPOINT = 32;

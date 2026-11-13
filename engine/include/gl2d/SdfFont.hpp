@@ -1,6 +1,8 @@
 #ifndef SDFFONT_HPP_
 #define SDFFONT_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Math.hpp"
 #include "gl2d/Shader.hpp"
 #include "gl2d/Texture.hpp"
@@ -56,7 +58,7 @@ namespace gl2d {
  * though `Font`'s `stbtt_BakeFontBitmap` rasterizes the exact same file correctly (a different code
  * path with no such bug). `isValid` is `false` for a rejected font, same as any other bake failure.
  */
-class SdfFont {
+class GL2D_API SdfFont {
 public:
 	/** @brief First codepoint baked into the atlas (`' '`). */
 	static constexpr char32_t FIRST_CODEPOINT = 32;

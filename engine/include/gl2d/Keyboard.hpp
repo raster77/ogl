@@ -1,6 +1,8 @@
 #ifndef KEYBOARD_HPP_
 #define KEYBOARD_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include <string>
 
 namespace gl2d {
@@ -27,7 +29,7 @@ class RenderWindow;
  * For text input, neither is right: listen to `Event::TextEntered`, which carries the actual
  * character, shift state and dead keys included.
  */
-class Keyboard {
+class GL2D_API Keyboard {
 public:
 	/**
 	 * @brief A physical key position, named after the key printed there on a US QWERTY keyboard,

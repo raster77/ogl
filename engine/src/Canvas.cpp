@@ -2134,6 +2134,18 @@ void Canvas::strokeRect(float x, float y, float width, float height) {
 		return;
 	}
 
+	/* The quads below assume a positive width and height, while HTML Canvas accepts negative ones (the
+	 * rectangle then extends left/up from x/y). A stroked rectangle without a dash pattern covers the
+	 * same pixels whichever corner it starts from, so normalizing here changes nothing else. */
+	if (width < 0.0f) {
+		x += width;
+		width = -width;
+	}
+	if (height < 0.0f) {
+		y += height;
+		height = -height;
+	}
+
 	submitQuad(Vec2(x - halfWidth, y - halfWidth), Vec2(width + state.lineWidth, state.lineWidth),
 			color, gradient, pattern);
 	submitQuad(Vec2(x - halfWidth, y + height - halfWidth),

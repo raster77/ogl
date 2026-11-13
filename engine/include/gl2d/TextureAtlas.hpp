@@ -1,6 +1,8 @@
 #ifndef TEXTUREATLAS_HPP_
 #define TEXTUREATLAS_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/ImageData.hpp"
 #include "gl2d/Rect.hpp"
 #include "gl2d/Texture.hpp"
@@ -45,7 +47,7 @@ namespace gl2d {
  * rectangle and leaves the first image's texels (now unreachable through this atlas) sitting in the
  * texture -- build a fresh atlas instead of trying to reuse one.
  */
-class TextureAtlas {
+class GL2D_API TextureAtlas {
 public:
 	/**
 	 * @brief Allocates an empty, fully transparent square atlas.

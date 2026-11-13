@@ -1,4 +1,4 @@
-add_library(engine-audio STATIC
+add_library(engine-audio ${GL2D_LIB_TYPE}
     src/AudioEngine.cpp
     src/Music.cpp
     src/Sound.cpp
@@ -25,6 +25,17 @@ target_include_directories(engine-audio PRIVATE src)
 target_include_directories(engine-audio PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../engine/include)
 
 target_link_libraries(engine-audio PRIVATE miniaudio stb)
+
+# Shared build: see engine/CMakeLists.txt. GL2D_AUDIO_SHARED is distinct from engine's GL2D_SHARED
+# on purpose: linking engine-audio must not decide how engine's headers are imported, or a shared
+# engine-audio next to a static engine would import engine symbols that no DLL exports.
+if(GL2D_BUILD_SHARED)
+    target_compile_definitions(engine-audio PUBLIC GL2D_AUDIO_SHARED PRIVATE GL2D_AUDIO_BUILD)
+    set_target_properties(engine-audio PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+    if(MSVC)
+        target_compile_options(engine-audio PUBLIC /wd4251)
+    endif()
+endif()
 
 # No -Werror=switch/-Werror=reorder here (contrast engine/CMakeLists.txt): those exist there to
 # guard one specific default-less switch (shaderDataTypeInfo) and one specific declaration-order-

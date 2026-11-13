@@ -4,6 +4,10 @@
 # CMakeLists.txt belongs to us.
 add_library(miniaudio STATIC miniaudio.c)
 
+# Hidden, so a shared libengine-audio.so does not re-export every ma_* symbol: an application
+# linking its own miniaudio would otherwise interpose on (or be interposed by) this copy.
+set_target_properties(miniaudio PROPERTIES C_VISIBILITY_PRESET hidden)
+
 target_include_directories(miniaudio PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 # miniaudio loads every platform audio backend (ALSA/PulseAudio/WASAPI/...) at runtime via

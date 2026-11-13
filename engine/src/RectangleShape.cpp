@@ -3,6 +3,8 @@
 #include "gl2d/RenderStates.hpp"
 #include "gl2d/RenderWindow.hpp"
 
+#include <algorithm>
+
 namespace gl2d {
 
 RectangleShape::RectangleShape(const Vec2& size) :
@@ -55,18 +57,45 @@ float RectangleShape::getOutlineThickness() const {
 void RectangleShape::draw(RenderWindow& target, const RenderStates& states) const {
 	Mat4 transform = getGlobalTransform();
 
-	if (outlineThickness != 0.0f) {
-		/* The outline is a second, larger quad drawn behind the fill: its local corners sit
-		 * outlineThickness further out on every side, offset before the shared transform applies so
-		 * the offset itself gets scaled/rotated along with the rest of the shape. */
-		Mat4 outlineTransform =
-				transform * Mat4::translate(Vec3(-outlineThickness, -outlineThickness, 0.0f));
-		Vec2 outlineSize = size + Vec2(outlineThickness, outlineThickness) * 2.0f;
-		target.drawQuad(outlineTransform, outlineSize, outlineColor, nullptr, states.shader,
-				states.blendMode);
+	target.drawQuad(transform, size, color, nullptr, states.shader, states.blendMode);
+
+	if (outlineThickness == 0.0f) {
+		return;
 	}
 
-	target.drawQuad(transform, size, color, nullptr, states.shader, states.blendMode);
+	/* The outline is a frame of four quads drawn over the fill, as in SFML -- never a full quad
+	 * behind it: an inward (negative) outline would then be entirely covered by the fill, and a
+	 * translucent fill would show the outline color across its whole interior. The frame spans
+	 * outer box minus inner box: outer = fill grown by a positive thickness, inner = fill shrunk by
+	 * a negative one, collapsed to the center when the thickness exceeds half the fill. Each quad is
+	 * offset in local space before the shared transform, so it is scaled/rotated with the shape. */
+	float outward = std::max(outlineThickness, 0.0f);
+	float inward = std::max(-outlineThickness, 0.0f);
+
+	Vec2 outerMin(-outward, -outward);
+	Vec2 outerMax = size + Vec2(outward, outward);
+	Vec2 innerMin(std::min(inward, size.x * 0.5f), std::min(inward, size.y * 0.5f));
+	Vec2 innerMax(std::max(size.x - inward, innerMin.x), std::max(size.y - inward, innerMin.y));
+
+	const Vec2 framePositions[4] = {
+		outerMin,                        // Top, full outer width.
+		Vec2(outerMin.x, innerMax.y),    // Bottom, full outer width.
+		Vec2(outerMin.x, innerMin.y),    // Left, between top and bottom.
+		Vec2(innerMax.x, innerMin.y),    // Right, between top and bottom.
+	};
+	const Vec2 frameSizes[4] = {
+		Vec2(outerMax.x - outerMin.x, innerMin.y - outerMin.y),
+		Vec2(outerMax.x - outerMin.x, outerMax.y - innerMax.y),
+		Vec2(innerMin.x - outerMin.x, innerMax.y - innerMin.y),
+		Vec2(outerMax.x - innerMax.x, innerMax.y - innerMin.y),
+	};
+
+	for (int i = 0; i < 4; ++i) {
+		if (frameSizes[i].x > 0.0f && frameSizes[i].y > 0.0f) {
+			target.drawQuad(Mat4::translatedBy(transform, framePositions[i]), frameSizes[i], outlineColor,
+					nullptr, states.shader, states.blendMode);
+		}
+	}
 }
 
 } /* namespace gl2d */

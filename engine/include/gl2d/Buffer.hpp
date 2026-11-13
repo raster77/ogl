@@ -1,6 +1,8 @@
 #ifndef BUFFER_HPP_
 #define BUFFER_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -49,7 +51,7 @@ struct ShaderDataTypeInfo {
  * @param type Type to describe.
  * @return Its description; all zeros for `ShaderDataType::None` or an unrecognized value.
  */
-const ShaderDataTypeInfo& shaderDataTypeInfo(ShaderDataType type);
+GL2D_API const ShaderDataTypeInfo& shaderDataTypeInfo(ShaderDataType type);
 
 /**
  * @brief Gets the size, in bytes, of a shader data type.
@@ -57,12 +59,12 @@ const ShaderDataTypeInfo& shaderDataTypeInfo(ShaderDataType type);
  * @param type Type to measure.
  * @return The size in bytes, or 0 for `ShaderDataType::None`.
  */
-uint32_t shaderDataTypeSize(ShaderDataType type);
+GL2D_API uint32_t shaderDataTypeSize(ShaderDataType type);
 
 /**
  * @brief Describes one vertex attribute within a `BufferLayout`.
  */
-struct BufferElement {
+struct GL2D_API BufferElement {
 	/** @brief Attribute name, for readability (matched to shader inputs by location, not by name). */
 	std::string name;
 
@@ -98,7 +100,7 @@ struct BufferElement {
 /**
  * @brief An ordered list of `BufferElement`s describing a vertex's layout.
  */
-class BufferLayout {
+class GL2D_API BufferLayout {
 public:
 	BufferLayout() = default;
 
@@ -164,7 +166,7 @@ private:
 /**
  * @brief An OpenGL vertex buffer object (VBO).
  */
-class VertexBuffer {
+class GL2D_API VertexBuffer {
 public:
 	/**
 	 * @brief Allocates an uninitialized, dynamically-updatable vertex buffer.
@@ -246,7 +248,7 @@ private:
 /**
  * @brief An OpenGL index buffer object (EBO), holding `uint32_t` vertex indices.
  */
-class IndexBuffer {
+class GL2D_API IndexBuffer {
 public:
 	/**
 	 * @brief Allocates an index buffer initialized with static data.

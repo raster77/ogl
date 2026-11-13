@@ -1,6 +1,8 @@
 #ifndef SHADEREFFECT_HPP_
 #define SHADEREFFECT_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/PostProcessEffect.hpp"
 #include "gl2d/Shader.hpp"
 
@@ -40,7 +42,7 @@ class Texture2D;
  * (blur, vignette, scanlines) never notices; a directional one (a top-down darkening gradient, a
  * shadow offset, a rising heat-haze) is upside down if it assumes the file-loaded convention instead.
  */
-class ShaderEffect : public PostProcessEffect {
+class GL2D_API ShaderEffect : public PostProcessEffect {
 public:
 	/**
 	 * @brief Builds an effect from a fragment shader source, reusing the engine's default vertex stage.

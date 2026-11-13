@@ -172,7 +172,7 @@ void BloomEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D>& so
 	 * setDownscale rather than clamped, since it is a quality/cost trade-off, not a bug). */
 	brightPassShader->setFloat("u_Threshold", threshold);
 	window.setRenderTarget(*glowTarget);
-	window.drawQuad(Mat4::identity(), glowSize, Color::WHITE, source, brightPassShader, BlendMode::NONE);
+	window.drawPass(glowSize, source, brightPassShader);
 
 	/* In place, source and destination both glowTarget -- legal, and it saves a second full glow
 	 * target: BlurEffect's horizontal pass has finished reading it before its vertical pass writes
@@ -186,7 +186,7 @@ void BloomEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D>& so
 	blur.run(window, glowTarget->getTexture(), *glowTarget);
 
 	/* Switching to destination leaves the batch empty (the bright-pass and the two blur passes above
-	 * are direct drawQuad calls, never batched), which is what lets the scene texture bound to unit 1
+	 * are drawPass calls, never batched), which is what lets the scene texture bound to unit 1
 	 * below survive to this pass's own draw call -- the same invariant ShaderEffect::setSceneInput
 	 * relies on. */
 	window.setRenderTarget(destination);
@@ -198,7 +198,7 @@ void BloomEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D>& so
 		compositeShader->setFloat("u_SceneWeight", 1.0f);
 	} else {
 		/* Unit 0 rather than left alone: a sampler keeps whatever unit an earlier run gave it, and
-		 * unit 0 is the one unit this pass always knows -- the drawQuad below binds the glow there.
+		 * unit 0 is the one unit this pass always knows -- the drawPass below binds the glow there.
 		 * u_SceneWeight is what actually drops the term; this just keeps the sampler off a stale
 		 * unit, the same defense ShaderEffect::apply applies to an input that went invalid. */
 		compositeShader->setInt("u_Scene", 0);
@@ -209,8 +209,7 @@ void BloomEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D>& so
 	compositeShader->setFloat("u_Intensity", intensity);
 	/* The glow is upscaled back to destination size here, again by the texture unit's GL_LINEAR
 	 * filtering -- a blurred image is exactly the kind of content that survives that. */
-	window.drawQuad(Mat4::identity(), size, Color::WHITE, glowTarget->getTexture(), compositeShader,
-			BlendMode::NONE);
+	window.drawPass(size, glowTarget->getTexture(), compositeShader);
 }
 
 void BloomEffect::apply(const PostProcessContext& context) {

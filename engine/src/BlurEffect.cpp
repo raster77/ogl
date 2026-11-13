@@ -112,19 +112,18 @@ void BlurEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D>& sou
 			Vec2(1.0f / static_cast<float>(source->getWidth()), 1.0f / static_cast<float>(source->getHeight())));
 	blurShader->setFloat2("u_Direction", Vec2(1.0f, 0.0f));
 	window.setRenderTarget(*intermediateTarget);
-	window.drawQuad(Mat4::identity(), size, Color::WHITE, source, blurShader, BlendMode::NONE);
+	window.drawPass(size, source, blurShader);
 
 	/* Safe even when destination *is* source (BloomEffect blurs its bright-pass target in place):
-	 * the horizontal pass above has already issued its draw -- drawQuad takes the immediate path for
-	 * a custom shader called directly like this -- so nothing still needs to read source when this
+	 * the horizontal pass above has already issued its draw -- drawPass is never deferred, even when
+	 * run() is called from inside a Drawable's draw -- so nothing still needs to read source when this
 	 * pass overwrites it, and no pass ever samples the target it draws into. */
 	blurShader->setFloat2("u_TexelSize",
 			Vec2(1.0f / static_cast<float>(intermediateTarget->getWidth()),
 					1.0f / static_cast<float>(intermediateTarget->getHeight())));
 	blurShader->setFloat2("u_Direction", Vec2(0.0f, 1.0f));
 	window.setRenderTarget(destination);
-	window.drawQuad(Mat4::identity(), size, Color::WHITE, intermediateTarget->getTexture(), blurShader,
-			BlendMode::NONE);
+	window.drawPass(size, intermediateTarget->getTexture(), blurShader);
 }
 
 void BlurEffect::apply(const PostProcessContext& context) {

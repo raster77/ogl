@@ -1,6 +1,8 @@
 #ifndef RENDERTEXTURE_HPP_
 #define RENDERTEXTURE_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Texture.hpp"
 #include "gl2d/View.hpp"
 
@@ -37,7 +39,7 @@ namespace gl2d {
  * `RenderWindow::drawQuad` reads it so a `Sprite` samples a render texture right-side up regardless
  * of which kind of texture it holds.
  */
-class RenderTexture {
+class GL2D_API RenderTexture {
 public:
 	/**
 	 * @brief Allocates the framebuffer and its color texture attachment.

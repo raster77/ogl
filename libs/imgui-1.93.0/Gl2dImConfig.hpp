@@ -22,4 +22,17 @@
 #define IMGUI_IMPL_OPENGL_LOADER_CUSTOM
 #endif
 
+/*
+ * Shared build on Windows: imgui.dll exports IMGUI_API and its consumers import it. GL2D_IMGUI_SHARED
+ * is PUBLIC (every includer of imgui.h sees the same IMGUI_API), GL2D_IMGUI_BUILD is private to the
+ * imgui target. Elsewhere IMGUI_API keeps its default, which is visible.
+ */
+#if defined(_WIN32) && defined(GL2D_IMGUI_SHARED)
+#ifdef GL2D_IMGUI_BUILD
+#define IMGUI_API __declspec(dllexport)
+#else
+#define IMGUI_API __declspec(dllimport)
+#endif
+#endif
+
 #endif /* GL2DIMCONFIG_HPP_ */

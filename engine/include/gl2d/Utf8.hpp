@@ -1,6 +1,8 @@
 #ifndef UTF8_HPP_
 #define UTF8_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include <string>
 
 namespace gl2d {
@@ -21,7 +23,7 @@ namespace gl2d {
  * @param utf8 UTF-8 encoded string.
  * @return The decoded codepoints, in order.
  */
-std::u32string decodeUtf8(const std::string& utf8);
+GL2D_API std::u32string decodeUtf8(const std::string& utf8);
 
 /**
  * @brief Decodes a UTF-8 byte string into an existing codepoint buffer, reusing its capacity.
@@ -34,7 +36,7 @@ std::u32string decodeUtf8(const std::string& utf8);
  * @param utf8 UTF-8 encoded string.
  * @param result Buffer to decode into; cleared first, never shrunk.
  */
-void decodeUtf8(const std::string& utf8, std::u32string& result);
+GL2D_API void decodeUtf8(const std::string& utf8, std::u32string& result);
 
 } /* namespace gl2d */
 

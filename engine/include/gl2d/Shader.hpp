@@ -1,6 +1,8 @@
 #ifndef SHADER_HPP_
 #define SHADER_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Math.hpp"
 
 #include <cstdint>
@@ -18,7 +20,7 @@ namespace gl2d {
  * still exist: destroy every `Shader` before the `RenderWindow` that owns the context -- declaring
  * it after the window is enough, since destruction runs in reverse order.
  */
-class Shader {
+class GL2D_API Shader {
 public:
 	/**
 	 * @brief Compiles and links a shader program from GLSL sources.

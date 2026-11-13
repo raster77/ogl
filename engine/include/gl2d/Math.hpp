@@ -1,6 +1,8 @@
 #ifndef MATH_HPP_
 #define MATH_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 namespace gl2d {
 
 /**
@@ -188,6 +190,10 @@ struct Vec4 {
 
 /**
  * @brief A 4x4 column-major matrix, laid out to match OpenGL's expected uniform data.
+ *
+ * Only `rotateZ` carries `GL2D_API`, not the class: under `dllimport` every member of an exported
+ * class counts as imported, and MSVC may then decline to inline the `constexpr` ones -- or reject
+ * them in a constant expression -- which is exactly what this hot-path type must not lose.
  */
 class Mat4 {
 public:
@@ -297,7 +303,7 @@ public:
 	 * @return The rotation matrix.
 	 * @note Not `constexpr`, unlike the rest of this header: it needs `std::cos`/`std::sin`.
 	 */
-	static Mat4 rotateZ(float angleRadians);
+	GL2D_API static Mat4 rotateZ(float angleRadians);
 
 	/**
 	 * @brief Builds a scale matrix.
@@ -524,7 +530,7 @@ constexpr void transformAabb(const Mat4& transform, const Vec2& localMin, const 
  * @param b Second point.
  * @return The straight-line distance between `a` and `b`.
  */
-float distance(const Vec2& a, const Vec2& b);
+GL2D_API float distance(const Vec2& a, const Vec2& b);
 
 } /* namespace gl2d */
 

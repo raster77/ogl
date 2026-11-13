@@ -1,6 +1,8 @@
 #ifndef TEXT_HPP_
 #define TEXT_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Color.hpp"
 #include "gl2d/Drawable.hpp"
 #include "gl2d/Rect.hpp"
@@ -23,7 +25,7 @@ namespace gl2d {
  * printable ASCII plus Latin-1 Supplement, plus `Font::EXTRA_CODEPOINTS`' handful of UI symbols);
  * `'\n'` starts a new line, and any other unsupported codepoint is silently skipped.
  */
-class Text : public Drawable, public Transformable {
+class GL2D_API Text : public Drawable, public Transformable {
 public:
 	/**
 	 * @brief Builds an empty text with no font set.

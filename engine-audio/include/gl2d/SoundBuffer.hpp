@@ -1,6 +1,8 @@
 #ifndef SOUNDBUFFER_HPP_
 #define SOUNDBUFFER_HPP_
 
+#include "gl2d/AudioApiExport.hpp"
+
 #include "gl2d/Time.hpp"
 
 #include <cstddef>
@@ -25,7 +27,7 @@ namespace gl2d {
  * A `SoundBuffer` is meant to be held by every `Sound` playing it via `std::shared_ptr`, exactly
  * like `Sprite` holds its `Texture2D` -- see `Sound`'s constructor.
  */
-class SoundBuffer {
+class GL2D_AUDIO_API SoundBuffer {
 public:
 	/**
 	 * @brief Decodes an audio file (`.wav`, `.flac`, `.mp3` or `.ogg`) fully into memory.

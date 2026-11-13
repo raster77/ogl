@@ -1,6 +1,8 @@
 #ifndef FONTFILE_HPP_
 #define FONTFILE_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include <string>
 #include <vector>
 
@@ -17,7 +19,7 @@ namespace gl2d {
  * @param data Receives the file's bytes; left unspecified on failure.
  * @return `true` if the file was opened, is non-empty and was read completely.
  */
-bool readFontFile(const std::string& path, std::vector<unsigned char>& data);
+GL2D_API bool readFontFile(const std::string& path, std::vector<unsigned char>& data);
 
 } /* namespace gl2d */
 

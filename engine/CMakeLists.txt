@@ -1,4 +1,4 @@
-add_library(engine STATIC
+add_library(engine ${GL2D_LIB_TYPE}
     src/AnimatedSprite.cpp
     src/BloomEffect.cpp
     src/BlurEffect.cpp
@@ -48,7 +48,22 @@ add_library(engine STATIC
 
 target_include_directories(engine PUBLIC include)
 
-target_link_libraries(engine PUBLIC glfw glad stb imgui)
+# stb is PRIVATE: no public header includes it, and it stays a static, hidden copy inside engine
+# (see libs/stb/CMakeLists.txt).
+target_link_libraries(engine PUBLIC glfw glad imgui PRIVATE stb)
+
+# Shared build: GL2D_API (gl2d/ApiExport.hpp) exports on Windows while compiling the library and
+# imports in consumers; elsewhere everything is hidden unless marked GL2D_API.
+if(GL2D_BUILD_SHARED)
+    target_compile_definitions(engine PUBLIC GL2D_SHARED PRIVATE GL2D_ENGINE_BUILD)
+    set_target_properties(engine PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+    # C4251 ("needs to have dll-interface") fires on every exported class holding a std:: member.
+    # It is noise when the DLL and its consumers share one compiler and runtime, which a project
+    # built in one CMake tree always does; PUBLIC because consumers including the headers see it too.
+    if(MSVC)
+        target_compile_options(engine PUBLIC /wd4251)
+    endif()
+endif()
 
 # The engine documents two compiler warnings as safety nets, so the build has to arm them:
 # -Wswitch guards the default-less switch in shaderDataTypeInfo, and -Wreorder guards the

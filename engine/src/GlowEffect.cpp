@@ -141,7 +141,7 @@ void GlowEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D>& sou
 
 	tintShader->setFloat4("u_GlowColor", glowColor.toVec4());
 	window.setRenderTarget(*glowTarget);
-	window.drawQuad(Mat4::identity(), size, Color::WHITE, source, tintShader, BlendMode::NONE);
+	window.drawPass(size, source, tintShader);
 
 	/* In place, source and destination both glowTarget -- legal, and it saves a second full-size
 	 * target: BlurEffect's horizontal pass has finished reading it before its vertical pass writes
@@ -149,7 +149,7 @@ void GlowEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D>& sou
 	blur.run(window, glowTarget->getTexture(), *glowTarget);
 
 	/* Switching to destination leaves the batch empty (the tint pass and the two blur passes above
-	 * are direct drawQuad calls, never batched), which is what lets the source texture bound to
+	 * are drawPass calls, never batched), which is what lets the source texture bound to
 	 * unit 1 below survive to this pass's own draw call -- the same invariant ShaderEffect::setSceneInput
 	 * relies on. */
 	window.setRenderTarget(destination);
@@ -158,8 +158,7 @@ void GlowEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D>& sou
 	compositeShader->setInt("u_FlipSourceY",
 			source->arePixelsFlipped() != glowTarget->getTexture()->arePixelsFlipped() ? 1 : 0);
 	compositeShader->setFloat("u_Intensity", intensity);
-	window.drawQuad(Mat4::identity(), size, Color::WHITE, glowTarget->getTexture(), compositeShader,
-			BlendMode::NONE);
+	window.drawPass(size, glowTarget->getTexture(), compositeShader);
 }
 
 void GlowEffect::apply(const PostProcessContext& context) {

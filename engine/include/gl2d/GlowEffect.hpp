@@ -1,6 +1,8 @@
 #ifndef GLOWEFFECT_HPP_
 #define GLOWEFFECT_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/BlurEffect.hpp"
 #include "gl2d/Color.hpp"
 #include "gl2d/PostProcessEffect.hpp"
@@ -38,7 +40,7 @@ class Texture2D;
  * would otherwise make it impossible to drive this effect directly or for a future
  * compositing effect that owns a `GlowEffect` to run it.
  */
-class GlowEffect : public PostProcessEffect {
+class GL2D_API GlowEffect : public PostProcessEffect {
 public:
 	/**
 	 * @brief Builds the tint and composite shaders, and the internal blur pass.

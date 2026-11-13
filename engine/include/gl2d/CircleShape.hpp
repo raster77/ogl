@@ -1,12 +1,16 @@
 #ifndef CIRCLESHAPE_HPP_
 #define CIRCLESHAPE_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Color.hpp"
 #include "gl2d/Drawable.hpp"
 #include "gl2d/Rect.hpp"
 #include "gl2d/Transformable.hpp"
+#include "gl2d/Vertex.hpp"
 
 #include <cstdint>
+#include <vector>
 
 namespace gl2d {
 
@@ -17,7 +21,7 @@ namespace gl2d {
  * circle centered at `(getRadius(), getRadius())`; combine with `Transformable::setOrigin` to
  * rotate or scale around a different pivot (e.g. its center).
  */
-class CircleShape : public Drawable, public Transformable {
+class GL2D_API CircleShape : public Drawable, public Transformable {
 public:
 	/**
 	 * @brief Builds a circle, filled white.
@@ -122,7 +126,7 @@ public:
 
 protected:
 	/**
-	 * @brief Submits this circle's triangle fan to the render window.
+	 * @brief Submits this circle's triangle fan, then its outline ring (if set), to the render window.
 	 *
 	 * @param target Render window this shape is being drawn into.
 	 * @param states Extra per-draw state (e.g. a custom shader) to draw with.
@@ -135,6 +139,9 @@ private:
 	Color color;
 	Color outlineColor;
 	float outlineThickness;
+
+	/* Outline ring built by draw(), kept between calls only to reuse its capacity. */
+	mutable std::vector<Vertex> outlineVertices;
 };
 
 } /* namespace gl2d */

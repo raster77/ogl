@@ -1,6 +1,8 @@
 #ifndef SOUND_HPP_
 #define SOUND_HPP_
 
+#include "gl2d/AudioApiExport.hpp"
+
 #include "gl2d/SoundSource.hpp"
 
 #include <memory>
@@ -24,7 +26,7 @@ class SoundBuffer;
  * order-sensitive -- see the destructor -- which is why `SoundSource`'s own destructor does
  * nothing and leaves it entirely to this class.
  */
-class Sound : public SoundSource {
+class GL2D_AUDIO_API Sound : public SoundSource {
 public:
 	/**
 	 * @brief Builds a sound ready to play the given buffer.

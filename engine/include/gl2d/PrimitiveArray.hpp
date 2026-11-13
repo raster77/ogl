@@ -1,6 +1,8 @@
 #ifndef PRIMITIVEARRAY_HPP_
 #define PRIMITIVEARRAY_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Drawable.hpp"
 #include "gl2d/PrimitiveCache.hpp"
 #include "gl2d/Transformable.hpp"
@@ -26,7 +28,7 @@ enum class PrimitiveType {
  * position/rotation/scale/origin still apply on top, transforming every vertex the same way a
  * shape's local corners are transformed.
  */
-class PrimitiveArray : public Drawable, public Transformable {
+class GL2D_API PrimitiveArray : public Drawable, public Transformable {
 public:
 	/**
 	 * @brief Builds an empty primitive array.

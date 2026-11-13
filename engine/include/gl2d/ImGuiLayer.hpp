@@ -1,6 +1,8 @@
 #ifndef IMGUILAYER_HPP_
 #define IMGUILAYER_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 namespace gl2d {
 
 class RenderWindow;
@@ -35,7 +37,7 @@ class RenderWindow;
  * ImGui has a single global context, so only one `ImGuiLayer` can exist at a time; a second
  * construction fails with a message on `std::cerr` and leaves `isValid()` at `false`.
  */
-class ImGuiLayer {
+class GL2D_API ImGuiLayer {
 public:
 	/**
 	 * @brief Creates the ImGui context and initializes the backends on the given window.

@@ -1,6 +1,8 @@
 #ifndef COLOR_HPP_
 #define COLOR_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Math.hpp"
 
 #include <cstdint>
@@ -34,7 +36,10 @@ public:
 	 *
 	 * @return The color with each channel mapped from [0, 255] to [0, 1].
 	 */
-	Vec4 toVec4() const;
+	/* GL2D_API sits on this one out-of-line member rather than on the class, on purpose: exporting
+	 * the class would make the `inline constexpr Color Color::BLACK = ...` definitions below static
+	 * data members of a dllimport class, which MSVC rejects (C2491) in every consumer. */
+	GL2D_API Vec4 toVec4() const;
 
 	/** @brief Red channel, 0-255. */
 	uint8_t r;

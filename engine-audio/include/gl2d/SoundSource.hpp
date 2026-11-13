@@ -1,6 +1,8 @@
 #ifndef SOUNDSOURCE_HPP_
 #define SOUNDSOURCE_HPP_
 
+#include "gl2d/AudioApiExport.hpp"
+
 #include "gl2d/Time.hpp"
 
 #include <array>
@@ -43,7 +45,7 @@ class AudioEngine;
  * `Sound` has an extra buffer-reference object that must be torn down in a specific order relative
  * to `sound`, so this base's destructor deliberately does nothing.
  */
-class SoundSource {
+class GL2D_AUDIO_API SoundSource {
 public:
 	/**
 	 * @brief Playback state.

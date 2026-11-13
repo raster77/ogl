@@ -1,6 +1,8 @@
 #ifndef SPRITE_HPP_
 #define SPRITE_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Color.hpp"
 #include "gl2d/Drawable.hpp"
 #include "gl2d/Rect.hpp"
@@ -18,7 +20,7 @@ namespace gl2d {
  * `setTextureRect`); combine with `Transformable::setScale` to resize it, and
  * `Transformable::setOrigin` to rotate or scale around a different pivot.
  */
-class Sprite : public Drawable, public Transformable {
+class GL2D_API Sprite : public Drawable, public Transformable {
 public:
 	/**
 	 * @brief Builds a sprite with no texture set.

@@ -240,21 +240,17 @@ void RenderWindow::framebufferSizeCallback(GLFWwindow* nativeWindow, int width, 
 			window->defaultView = viewForSize(width, height);
 		}
 
-		/* Mirrors what the constructor does for the initial size (:503): keeps setScissor's Y-flip
-		 * correct if it runs between this resize and the next clear()/display(), which would
-		 * otherwise re-derive activeRenderTargetHeight via bindRenderTarget. Only touched while the
-		 * window itself is the active render target -- a RenderTexture's dimensions don't change from
-		 * under it here. */
-		if (window->activeRenderView == &window->currentView) {
-			window->activeRenderTargetWidth = width;
-			window->activeRenderTargetHeight = height;
+		/* Only while the window itself is the active render target: a RenderTexture's dimensions don't
+		 * change from under it, and touching the viewport then would rescale the rest of that pass.
+		 * Rebinding goes through bindRenderTarget, so the pending batch is flushed under the viewport it
+		 * was built for, then the active view's own viewport (a split-screen sub-rectangle, not the
+		 * whole framebuffer), the scissor's Y-flip and the target size are all re-derived together. */
+		if (window->isValid() && window->activeRenderView == &window->currentView && width > 0
+				&& height > 0) {
+			window->bindRenderTarget(0, width, height, &window->currentView);
 		}
 
 		window->eventQueue.push(Event(Event::Resized{ width, height }));
-
-		/* This resets the viewport to the full framebuffer, ignoring the active view's viewport
-		 * (see `bindRenderTarget`); the next `clear()` re-applies the correct one. */
-		glViewport(0, 0, width, height);
 	}
 }
 
@@ -1826,6 +1822,17 @@ void RenderWindow::drawQuad(const Mat4& transform, const Vec2& size, const Color
 	quadIndexCount += 6;
 }
 
+void RenderWindow::drawPass(const Vec2& size, const std::shared_ptr<Texture2D>& texture,
+		const std::shared_ptr<Shader>& shader) {
+	if (!isValid() || !shader || !shader->isValid()) {
+		return;
+	}
+
+	makeContextCurrent();
+	drawQuadImmediate(Mat4::identity(), size, Color::WHITE, texture, shader, BlendMode::NONE,
+			Vec2(0.0f, 0.0f), Vec2(1.0f, 1.0f));
+}
+
 void RenderWindow::drawCircle(const Mat4& transform, float radius, uint32_t pointCount, const Color& color,
 		const std::shared_ptr<Shader>& customShader, const BlendMode& blendMode) {
 	if (!isValid()) {
@@ -1974,12 +1981,13 @@ void RenderWindow::ensureCacheCapacity(PrimitiveCache& cache, uint32_t vertexCou
  * `drawQuad`.
  *
  * @param texCoord The caller's texture coordinate.
- * @param hasTexture Whether the default shader samples a texture for this draw at all.
- * @param pixelsFlipped Whether that texture reports `Texture2D::arePixelsFlipped`.
+ * @param keepsTexCoords Whether the draw reads texture coordinates at all: a texture is sampled, or
+ * a custom shader may use them.
+ * @param pixelsFlipped Whether the bound texture reports `Texture2D::arePixelsFlipped`.
  * @return The texture coordinate to write into the vertex.
  */
-static Vec2 primitiveTexCoord(const Vec2& texCoord, bool hasTexture, bool pixelsFlipped) {
-	if (!hasTexture) {
+static Vec2 primitiveTexCoord(const Vec2& texCoord, bool keepsTexCoords, bool pixelsFlipped) {
+	if (!keepsTexCoords) {
 		return Vec2(0.0f, 0.0f);
 	}
 
@@ -1996,8 +2004,13 @@ void RenderWindow::drawPrimitives(const Mat4& transform, const Vertex* vertices,
 	makeContextCurrent();
 
 	bool hasCustomShader = customShader && customShader->isValid();
-	bool hasTexture = !hasCustomShader && texture && texture->isValid();
+	bool hasTexture = texture && texture->isValid();
 	bool pixelsFlipped = hasTexture && texture->arePixelsFlipped();
+
+	/* A custom fragment stage may read v_TexCoord for its own purposes (a UV gradient) even with no
+	 * texture bound, so its coordinates always pass through; only the default shader's would be
+	 * meaningless without one. */
+	bool keepsTexCoords = hasTexture || hasCustomShader;
 
 	/* Unlike a quad or a circle, a raw primitive's bounds don't follow from its arguments -- they
 	 * only fall out of a pass over the vertices. Rather than pay for a separate pass, the
@@ -2013,7 +2026,7 @@ void RenderWindow::drawPrimitives(const Mat4& transform, const Vertex* vertices,
 		Vertex2D& vertex = primitiveVerticesBase[i];
 		vertex.position = transformPoint2D(transform, vertices[i].position.x, vertices[i].position.y);
 		writeVertexColor(vertex.color, vertices[i].color);
-		vertex.texCoord = primitiveTexCoord(vertices[i].texCoord, hasTexture, pixelsFlipped);
+		vertex.texCoord = primitiveTexCoord(vertices[i].texCoord, keepsTexCoords, pixelsFlipped);
 		vertex.texIndex = 0.0f;
 
 		minX = std::min(minX, vertex.position.x);
@@ -2043,7 +2056,7 @@ void RenderWindow::drawPrimitives(const Mat4& transform, const Vertex* vertices,
 	primitiveVertexArray->bind();
 
 	if (hasCustomShader) {
-		bindCustomShader(customShader, nullptr);
+		bindCustomShader(customShader, texture);
 	} else {
 		bindDefaultShader();
 		if (hasTexture) {
@@ -2084,15 +2097,18 @@ void RenderWindow::drawPrimitives(PrimitiveCache& cache, bool verticesChanged, c
 	makeContextCurrent();
 
 	bool hasCustomShader = customShader && customShader->isValid();
-	bool hasTexture = !hasCustomShader && texture && texture->isValid();
+	bool hasTexture = texture && texture->isValid();
 	bool pixelsFlipped = hasTexture && texture->arePixelsFlipped();
+
+	/* Same reasoning as the uncached overload: a custom shader always gets its coordinates. */
+	bool keepsTexCoords = hasTexture || hasCustomShader;
 
 	/* Rebuilds exactly when something the cached data depends on changed: the caller-reported dirty
 	 * flag, the vertex count, whether a texture is now sampled or is Y-flipped (either changes what
 	 * texCoord holds), or the transform. Comparing the transform by value (transformsEqual) is 16 float comparisons --
 	 * negligible next to the per-vertex transform loop it lets this skip. */
 	bool needsRebuild = !cache.hasData || verticesChanged || count != cache.lastVertexCount
-			|| hasTexture != cache.lastHasTexture || pixelsFlipped != cache.lastPixelsFlipped
+			|| keepsTexCoords != cache.lastHasTexture || pixelsFlipped != cache.lastPixelsFlipped
 			|| !transformsEqual(transform, cache.lastTransform);
 
 	if (needsRebuild) {
@@ -2112,7 +2128,7 @@ void RenderWindow::drawPrimitives(PrimitiveCache& cache, bool verticesChanged, c
 			Vertex2D& vertex = cacheVerticesScratch[i];
 			vertex.position = transformPoint2D(transform, vertices[i].position.x, vertices[i].position.y);
 			writeVertexColor(vertex.color, vertices[i].color);
-			vertex.texCoord = primitiveTexCoord(vertices[i].texCoord, hasTexture, pixelsFlipped);
+			vertex.texCoord = primitiveTexCoord(vertices[i].texCoord, keepsTexCoords, pixelsFlipped);
 			vertex.texIndex = 0.0f;
 
 			minX = std::min(minX, vertex.position.x);
@@ -2127,7 +2143,7 @@ void RenderWindow::drawPrimitives(PrimitiveCache& cache, bool verticesChanged, c
 
 		cache.lastTransform = transform;
 		cache.lastVertexCount = count;
-		cache.lastHasTexture = hasTexture;
+		cache.lastHasTexture = keepsTexCoords;
 		cache.lastPixelsFlipped = pixelsFlipped;
 		cache.hasData = true;
 		cache.minX = minX;
@@ -2148,7 +2164,7 @@ void RenderWindow::drawPrimitives(PrimitiveCache& cache, bool verticesChanged, c
 	cache.vertexArray->bind();
 
 	if (hasCustomShader) {
-		bindCustomShader(customShader, nullptr);
+		bindCustomShader(customShader, texture);
 	} else {
 		bindDefaultShader();
 		if (hasTexture) {

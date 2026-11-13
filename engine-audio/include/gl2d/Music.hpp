@@ -1,6 +1,8 @@
 #ifndef MUSIC_HPP_
 #define MUSIC_HPP_
 
+#include "gl2d/AudioApiExport.hpp"
+
 #include "gl2d/SoundSource.hpp"
 
 #include <string>
@@ -23,7 +25,7 @@ class AudioEngine;
  * nothing for a very long track. `.wav`, `.flac` and `.mp3` are read from disk as they play. See
  * `StbVorbisDecodingBackend.hpp` for why.
  */
-class Music : public SoundSource {
+class GL2D_AUDIO_API Music : public SoundSource {
 public:
 	/**
 	 * @brief Opens an audio file (`.wav`, `.flac`, `.mp3` or `.ogg`) for streaming playback.

@@ -18,16 +18,25 @@ GlyphShelfPacker::Result GlyphShelfPacker::pack(const unsigned char* bitmap, uin
 		return Result::TooLarge;
 	}
 
-	if (penX + width > atlasSize) {
-		penX = 0;
-		penY += rowHeight + gap;
-		rowHeight = 0;
+	/* Worked out in locals and committed only once the glyph is known to fit: moving to a fresh row
+	 * for a glyph that is then rejected would close the current one, and every later, smaller glyph
+	 * that still fits at its end would be refused too (TextureAtlas::place had the same bug). */
+	uint32_t x = penX;
+	uint32_t y = penY;
+	uint32_t currentRowHeight = rowHeight;
+	if (x + width > atlasSize) {
+		x = 0;
+		y += currentRowHeight + gap;
+		currentRowHeight = 0;
 	}
 
-	if (penY + height > atlasSize) {
+	if (y + height > atlasSize) {
 		return Result::AtlasFull;
 	}
 
+	penX = x;
+	penY = y;
+	rowHeight = currentRowHeight;
 	for (uint32_t row = 0; row < height; ++row) {
 		std::copy_n(bitmap + static_cast<size_t>(row) * width, width,
 				atlas.begin() + static_cast<ptrdiff_t>(static_cast<size_t>(penY + row) * atlasSize + penX));

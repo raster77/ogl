@@ -1,6 +1,8 @@
 #ifndef BLUREFFECT_HPP_
 #define BLUREFFECT_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/PostProcessEffect.hpp"
 #include "gl2d/RenderTexture.hpp"
 #include "gl2d/Shader.hpp"
@@ -42,7 +44,7 @@ class Texture2D;
  * without that restriction, so both a chain (`chain.addEffect(blur)`) and another effect
  * or plain user code (`blur.run(window, source, destination)`) can drive it.
  */
-class BlurEffect : public PostProcessEffect {
+class GL2D_API BlurEffect : public PostProcessEffect {
 public:
 	/**
 	 * @brief Builds the two blur passes.

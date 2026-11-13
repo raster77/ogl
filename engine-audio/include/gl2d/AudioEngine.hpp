@@ -1,6 +1,8 @@
 #ifndef AUDIOENGINE_HPP_
 #define AUDIOENGINE_HPP_
 
+#include "gl2d/AudioApiExport.hpp"
+
 #include <array>
 #include <string>
 #include <vector>
@@ -25,7 +27,7 @@ namespace gl2d {
  * no shared global audio-subsystem handle the way GLFW has one process-wide window-system
  * connection. Plain RAII is enough.
  */
-class AudioEngine {
+class GL2D_AUDIO_API AudioEngine {
 public:
 	/**
 	 * @brief Opens a playback device and its decoding resources.

@@ -1,6 +1,6 @@
 # Project target laid alongside the vendored sources, on the model of libs/stb/CMakeLists.txt:
 # nothing in this folder is modified, only this file and Gl2dImConfig.hpp belong to us.
-add_library(imgui STATIC
+add_library(imgui ${GL2D_DEP_TYPE}
     imgui.cpp
     imgui_draw.cpp
     imgui_tables.cpp
@@ -27,3 +27,9 @@ target_compile_definitions(imgui
 )
 
 target_link_libraries(imgui PUBLIC glfw glad)
+
+# Shared build: ImGui's own IMGUI_API macro (see Gl2dImConfig.hpp) exports from imgui.dll and
+# imports into whoever includes imgui.h.
+if(GL2D_BUILD_SHARED)
+    target_compile_definitions(imgui PUBLIC GL2D_IMGUI_SHARED PRIVATE GL2D_IMGUI_BUILD)
+endif()

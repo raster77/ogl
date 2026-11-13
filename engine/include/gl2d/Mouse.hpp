@@ -1,6 +1,8 @@
 #ifndef MOUSE_HPP_
 #define MOUSE_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Math.hpp"
 
 namespace gl2d {
@@ -10,7 +12,7 @@ class RenderWindow;
 /**
  * @brief Mouse button identifiers and real-time mouse state queries.
  */
-class Mouse {
+class GL2D_API Mouse {
 public:
 	/**
 	 * @brief A mouse button.

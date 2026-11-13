@@ -1,6 +1,8 @@
 #ifndef CANVASGRADIENT_HPP_
 #define CANVASGRADIENT_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Color.hpp"
 #include "gl2d/Math.hpp"
 
@@ -23,7 +25,7 @@ namespace gl2d {
  * existing convention for `fillRect`/`fill` et al., all local-space and transformed once by the
  * draw call -- not the one active when the gradient was created.
  */
-class CanvasGradient {
+class GL2D_API CanvasGradient {
 public:
 	/**
 	 * @brief Builds a linear gradient between two points.

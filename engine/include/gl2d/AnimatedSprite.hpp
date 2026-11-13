@@ -1,6 +1,8 @@
 #ifndef ANIMATEDSPRITE_HPP_
 #define ANIMATEDSPRITE_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Sprite.hpp"
 #include "gl2d/SpriteSheet.hpp"
 #include "gl2d/Time.hpp"
@@ -24,7 +26,7 @@ namespace gl2d {
  * portion of a sheet that isn't uniformly gridded (see `SpriteSheet::setRegion`). The two frame
  * sources are mutually exclusive: setting one clears the other.
  */
-class AnimatedSprite : public Sprite {
+class GL2D_API AnimatedSprite : public Sprite {
 public:
 	/**
 	 * @brief Builds an animated sprite with no sprite sheet set.

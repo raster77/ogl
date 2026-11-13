@@ -1,6 +1,8 @@
 #ifndef NINEPATCHSPRITE_HPP_
 #define NINEPATCHSPRITE_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Color.hpp"
 #include "gl2d/Drawable.hpp"
 #include "gl2d/Math.hpp"
@@ -33,7 +35,7 @@ namespace gl2d {
  * here: it would need to also mirror which border maps to which edge, so `textureRect`'s width/height
  * are assumed positive.
  */
-class NinePatchSprite : public Drawable, public Transformable {
+class GL2D_API NinePatchSprite : public Drawable, public Transformable {
 public:
 	/**
 	 * @brief Builds a nine-patch sprite with no texture set.

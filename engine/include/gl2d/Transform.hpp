@@ -1,6 +1,8 @@
 #ifndef TRANSFORM_HPP_
 #define TRANSFORM_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Math.hpp"
 
 namespace gl2d {
@@ -16,7 +18,7 @@ namespace gl2d {
  * convention; `transformPoint` then applies the result to a local point the same way
  * `transformPoint2D` does for a raw `Mat4`.
  */
-class Transform {
+class GL2D_API Transform {
 public:
 	/**
 	 * @brief Builds the identity transform.

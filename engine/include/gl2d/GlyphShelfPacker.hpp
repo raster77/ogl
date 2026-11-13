@@ -1,6 +1,8 @@
 #ifndef GLYPHSHELFPACKER_HPP_
 #define GLYPHSHELFPACKER_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Math.hpp"
 
 #include <cstdint>
@@ -20,7 +22,7 @@ namespace gl2d {
  * previous one. `gap` pixels are left between neighbors on both axes, so `GL_LINEAR` sampling at a
  * quad's texCoord edge never picks up a neighboring glyph's texels.
  */
-class GlyphShelfPacker {
+class GL2D_API GlyphShelfPacker {
 public:
 	/**
 	 * @brief Outcome of one `pack` call.

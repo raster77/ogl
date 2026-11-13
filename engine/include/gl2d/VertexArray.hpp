@@ -1,6 +1,8 @@
 #ifndef VERTEXARRAY_HPP_
 #define VERTEXARRAY_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Buffer.hpp"
 
 #include <cstdint>
@@ -13,7 +15,7 @@ namespace gl2d {
  * @brief An OpenGL vertex array object (VAO), tying together one or more `VertexBuffer`s and an
  * `IndexBuffer`.
  */
-class VertexArray {
+class GL2D_API VertexArray {
 public:
 	/**
 	 * @brief Allocates an empty vertex array.

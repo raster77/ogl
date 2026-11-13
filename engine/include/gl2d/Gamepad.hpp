@@ -1,6 +1,8 @@
 #ifndef GAMEPAD_HPP_
 #define GAMEPAD_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include <string>
 
 namespace gl2d {
@@ -25,7 +27,7 @@ namespace gl2d {
  * is destroyed. Outside that window, every query here returns its neutral value (`false`, `0`, an
  * empty name) rather than reaching a GLFW that would reject it.
  */
-class Gamepad {
+class GL2D_API Gamepad {
 public:
 	/** @brief Largest number of simultaneously connected gamepads GLFW can report
 	 * (`GLFW_JOYSTICK_1` .. `GLFW_JOYSTICK_16`). Valid ids are `0` to `COUNT - 1`. */

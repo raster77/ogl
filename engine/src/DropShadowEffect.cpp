@@ -151,7 +151,7 @@ void DropShadowEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D
 			Vec2(offset.x / static_cast<float>(source->getWidth()), offsetY / static_cast<float>(source->getHeight())));
 	silhouetteShader->setFloat4("u_ShadowColor", shadowColor.toVec4());
 	window.setRenderTarget(*shadowTarget);
-	window.drawQuad(Mat4::identity(), size, Color::WHITE, source, silhouetteShader, BlendMode::NONE);
+	window.drawPass(size, source, silhouetteShader);
 
 	/* In place, source and destination both shadowTarget -- legal, and it saves a second full-size
 	 * target: BlurEffect's horizontal pass has finished reading it before its vertical pass writes it
@@ -159,7 +159,7 @@ void DropShadowEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D
 	blur.run(window, shadowTarget->getTexture(), *shadowTarget);
 
 	/* Switching to destination leaves the batch empty (the silhouette pass and the two blur passes
-	 * above are direct drawQuad calls, never batched), which is what lets the source texture bound to
+	 * above are drawPass calls, never batched), which is what lets the source texture bound to
 	 * unit 1 below survive to this pass's own draw call -- the same invariant ShaderEffect::setSceneInput
 	 * relies on. */
 	window.setRenderTarget(destination);
@@ -167,8 +167,7 @@ void DropShadowEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D
 	compositeShader->setInt("u_Source", 1);
 	compositeShader->setInt("u_FlipSourceY",
 			source->arePixelsFlipped() != shadowTarget->getTexture()->arePixelsFlipped() ? 1 : 0);
-	window.drawQuad(Mat4::identity(), size, Color::WHITE, shadowTarget->getTexture(), compositeShader,
-			BlendMode::NONE);
+	window.drawPass(size, shadowTarget->getTexture(), compositeShader);
 }
 
 void DropShadowEffect::apply(const PostProcessContext& context) {

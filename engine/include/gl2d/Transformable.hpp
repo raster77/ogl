@@ -1,6 +1,8 @@
 #ifndef TRANSFORMABLE_HPP_
 #define TRANSFORMABLE_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Math.hpp"
 
 namespace gl2d {
@@ -11,7 +13,7 @@ namespace gl2d {
  * Meant to be inherited by drawable shapes (`RectangleShape`, `Sprite`, `CircleShape`, ...) alongside
  * `Drawable`.
  */
-class Transformable {
+class GL2D_API Transformable {
 public:
 	/**
 	 * @brief Builds an identity transform: position (0, 0), no rotation, scale (1, 1), origin (0, 0).

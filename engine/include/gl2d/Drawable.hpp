@@ -1,6 +1,8 @@
 #ifndef DRAWABLE_HPP_
 #define DRAWABLE_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 namespace gl2d {
 
 class RenderWindow;
@@ -11,8 +13,12 @@ struct RenderStates;
  *
  * User-defined drawables can implement this interface directly; built-in shapes
  * (`RectangleShape`, `Sprite`, `CircleShape`) already do.
+ *
+ * Header-only, yet marked `GL2D_API`: it is the base of every exported shape, and a shared build
+ * otherwise gives it one hidden typeinfo/vtable per module (`dynamic_cast`/`typeid` across the
+ * library boundary then fail) and MSVC warning C4275 on each exported class deriving from it.
  */
-class Drawable {
+class GL2D_API Drawable {
 public:
 	virtual ~Drawable() = default;
 

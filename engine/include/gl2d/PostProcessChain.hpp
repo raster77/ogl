@@ -1,6 +1,8 @@
 #ifndef POSTPROCESSCHAIN_HPP_
 #define POSTPROCESSCHAIN_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Color.hpp"
 #include "gl2d/PostProcessEffect.hpp"
 #include "gl2d/RenderTexture.hpp"
@@ -42,7 +44,7 @@ class RenderWindow;
  * drawn on top. An exact-shape `Canvas::clip()` left active on the scene is likewise confined to the
  * scene target (see `RenderWindow::endClipMaskBuild`).
  */
-class PostProcessChain {
+class GL2D_API PostProcessChain {
 public:
 	/**
 	 * @brief Allocates the scene target at the given size.

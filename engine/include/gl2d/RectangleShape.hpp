@@ -1,6 +1,8 @@
 #ifndef RECTANGLESHAPE_HPP_
 #define RECTANGLESHAPE_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Color.hpp"
 #include "gl2d/Drawable.hpp"
 #include "gl2d/Math.hpp"
@@ -15,7 +17,7 @@ namespace gl2d {
  * Its local bounding box spans from `(0, 0)` to `getSize()`; combine with `Transformable::setOrigin`
  * to rotate or scale around a different pivot (e.g. its center).
  */
-class RectangleShape : public Drawable, public Transformable {
+class GL2D_API RectangleShape : public Drawable, public Transformable {
 public:
 	/**
 	 * @brief Builds a rectangle of the given size, filled white.

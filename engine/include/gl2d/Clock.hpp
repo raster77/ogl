@@ -1,6 +1,8 @@
 #ifndef CLOCK_HPP_
 #define CLOCK_HPP_
 
+#include "gl2d/ApiExport.hpp"
+
 #include "gl2d/Time.hpp"
 
 #include <chrono>
@@ -15,7 +17,7 @@ namespace gl2d {
  * `RenderWindow` exists, after the last one is destroyed (`RenderWindow` ref-counts
  * `glfwInit`/`glfwTerminate` across instances), or never alongside a window at all.
  */
-class Clock {
+class GL2D_API Clock {
 public:
 	/**
 	 * @brief Starts the clock running from now.
