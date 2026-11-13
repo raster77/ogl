@@ -15,3 +15,8 @@
 *.icns binary
 *.ttf binary
 *.otf binary
+
+# Exception to the LF rule above (later lines win): cmd.exe can misparse labels/goto in a batch
+# file with LF line endings, so these are checked out with CRLF everywhere.
+*.bat text eol=crlf
+*.cmd text eol=crlf
