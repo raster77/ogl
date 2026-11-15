@@ -50,8 +50,10 @@ public:
 	 *
 	 * @param width Width, in texels.
 	 * @param height Height, in texels.
+	 * @param format Pixel format of the color texture; `Format::RGBA16F` for a target that must hold
+	 * values above 1 (and then stays valid only if the driver can render to it, else invalid).
 	 */
-	RenderTexture(uint32_t width, uint32_t height);
+	RenderTexture(uint32_t width, uint32_t height, Texture2D::Format format = Texture2D::Format::RGBA);
 
 	/**
 	 * @brief Deletes the underlying framebuffer object; the color texture and depth/stencil

@@ -6,9 +6,9 @@
 
 namespace gl2d {
 
-RenderTexture::RenderTexture(uint32_t width, uint32_t height) :
+RenderTexture::RenderTexture(uint32_t width, uint32_t height, Texture2D::Format format) :
 		rendererId(0), depthStencilRenderbuffer(0), width(width), height(height) {
-	texture = std::make_shared<Texture2D>(width, height);
+	texture = std::make_shared<Texture2D>(width, height, format);
 	if (!texture->isValid()) {
 		std::cerr << "[gl2d] render texture failed: underlying texture allocation failed" << std::endl;
 		return;

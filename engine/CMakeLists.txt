@@ -20,9 +20,13 @@ add_library(engine ${GL2D_LIB_TYPE}
     src/ImageData.cpp
     src/ImGuiLayer.cpp
     src/Keyboard.cpp
+    src/Light.cpp
+    src/LightLayer.cpp
+    src/LightingEffect.cpp
     src/Math.cpp
     src/Mouse.cpp
     src/NinePatchSprite.cpp
+    src/Occluder.cpp
     src/Path2D.cpp
     src/PostProcessChain.cpp
     src/PostProcessEffect.cpp

@@ -96,12 +96,17 @@ protected:
 
 private:
 	/**
-	 * @brief Allocates (or reallocates, on a size change) the horizontal pass's output target.
+	 * @brief Allocates (or reallocates, on a size or format change) the horizontal pass's output
+	 * target.
+	 *
+	 * The format follows the destination's, so a floating-point destination (`LightLayer`'s
+	 * RGBA16F scratch) is not clamped to `[0, 1]` and quantized to 8 bits between the two passes.
 	 *
 	 * @param width Width the target must match, in texels.
 	 * @param height Height the target must match, in texels.
+	 * @param format Pixel format the target must match.
 	 */
-	void ensureIntermediateTarget(uint32_t width, uint32_t height);
+	void ensureIntermediateTarget(uint32_t width, uint32_t height, Texture2D::Format format);
 
 	/* One shader for both passes, walked along u_Direction: the two differ by nothing else, and
 	 * a second copy of the kernel is a second place to keep the weights in step. */

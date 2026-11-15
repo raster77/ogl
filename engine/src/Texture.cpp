@@ -55,6 +55,10 @@ Texture2D::Texture2D(uint32_t width, uint32_t height, Format format) :
 			internalFormat = GL_R8;
 			dataFormat = GL_RED;
 			break;
+		case Format::RGBA16F:
+			internalFormat = GL_RGBA16F;
+			dataFormat = GL_RGBA;
+			break;
 	}
 
 	/* glTexImage2D with a zero dimension is legal GL and leaves rendererId nonzero, so isValid()
@@ -177,6 +181,13 @@ void Texture2D::bind(uint32_t slot) const {
 }
 
 void Texture2D::setData(const void* data, uint32_t size) {
+	/* The upload below passes GL_UNSIGNED_BYTE: onto a half-float texture it would be read as float
+	 * bits, and the size check (4 bytes per texel) would not even match its real 8. */
+	if (format == Format::RGBA16F) {
+		std::cerr << "[gl2d] setData is not supported on a Format::RGBA16F texture" << std::endl;
+		return;
+	}
+
 	if (rendererId == 0 || !data) {
 		std::cerr << "[gl2d] setData called with no data, or on a texture that failed to load"
 				<< std::endl;
@@ -217,6 +228,13 @@ void Texture2D::setData(const void* data, uint32_t size) {
 
 void Texture2D::setSubData(uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void* data,
 		uint32_t size) {
+	/* The upload below passes GL_UNSIGNED_BYTE: onto a half-float texture it would be read as float
+	 * bits, and the size check (4 bytes per texel) would not even match its real 8. */
+	if (format == Format::RGBA16F) {
+		std::cerr << "[gl2d] setSubData is not supported on a Format::RGBA16F texture" << std::endl;
+		return;
+	}
+
 	if (rendererId == 0 || !data) {
 		std::cerr << "[gl2d] setSubData called with no data, or on a texture that failed to load"
 				<< std::endl;

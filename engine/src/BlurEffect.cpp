@@ -68,13 +68,14 @@ bool BlurEffect::isValid() const {
 	return blurShader && blurShader->isValid();
 }
 
-void BlurEffect::ensureIntermediateTarget(uint32_t width, uint32_t height) {
+void BlurEffect::ensureIntermediateTarget(uint32_t width, uint32_t height, Texture2D::Format format) {
 	if (intermediateTarget && intermediateTarget->getWidth() == width
-			&& intermediateTarget->getHeight() == height) {
+			&& intermediateTarget->getHeight() == height
+			&& intermediateTarget->getTexture()->getFormat() == format) {
 		return;
 	}
 
-	intermediateTarget = std::make_unique<RenderTexture>(width, height);
+	intermediateTarget = std::make_unique<RenderTexture>(width, height, format);
 }
 
 void BlurEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D>& source, RenderTexture& destination) {
@@ -86,7 +87,8 @@ void BlurEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D>& sou
 		return;
 	}
 
-	ensureIntermediateTarget(destination.getWidth(), destination.getHeight());
+	ensureIntermediateTarget(destination.getWidth(), destination.getHeight(),
+			destination.getTexture()->getFormat());
 	if (!intermediateTarget->isValid()) {
 		if (!targetFailureReported) {
 			std::cerr << "[gl2d] BlurEffect: intermediate target allocation failed ("

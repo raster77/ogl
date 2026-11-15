@@ -36,7 +36,15 @@ public:
 		 * sample exactly like the expanded RGBA version, so the shared shader's
 		 * `v_Color * texture(...)` multiply still lands the stored value in alpha and takes its color
 		 * from the vertex, for a quarter of the VRAM and a quarter of the `setData` upload. */
-		Alpha
+		Alpha,
+
+		/** @brief Four 16-bit floating-point channels (`GL_RGBA16F`), for a render target that must
+		 * hold values outside `[0, 1]` -- `LightLayer`'s light map, where a light brighter than 1 has
+		 * to survive until it is multiplied onto the scene.
+		 *
+		 * Only meant as a `RenderTexture` attachment: `setData`/`setSubData` take 8-bit bytes, which
+		 * would be misread as half floats, so they reject this format with a message on `std::cerr`. */
+		RGBA16F
 	};
 
 	/**
@@ -146,7 +154,8 @@ public:
 	/**
 	 * @brief Gets this texture's pixel format.
 	 *
-	 * @return `Format::Alpha` for a single-channel texture, `Format::RGBA` otherwise -- including
+	 * @return `Format::Alpha` for a single-channel texture, `Format::RGBA16F` for a floating-point
+	 * one, `Format::RGBA` otherwise -- including
 	 * every texture loaded from an image file, whatever its channel count, since those are swizzled
 	 * to sample as RGB(A).
 	 */
