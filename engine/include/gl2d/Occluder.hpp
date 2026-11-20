@@ -28,6 +28,9 @@ namespace gl2d {
  * By default only the region *behind* the polygon is shadowed and its own body stays lit, which
  * suits an object seen at an angle, whose lit side is what the scene draws. `setBlocksBody` makes the
  * body dark too, for a wall seen from above.
+ *
+ * Not thread-safe, even for reads: `getTriangles` is `const` but fills a mutable cache, so two
+ * threads reading the same occluder at once are a data race.
  */
 class GL2D_API Occluder : public Transformable {
 public:

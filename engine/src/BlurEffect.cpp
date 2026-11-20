@@ -75,7 +75,7 @@ void BlurEffect::ensureIntermediateTarget(uint32_t width, uint32_t height, Textu
 		return;
 	}
 
-	intermediateTarget = std::make_unique<RenderTexture>(width, height, format);
+	intermediateTarget = std::make_unique<RenderTexture>(width, height, format, false);
 }
 
 void BlurEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D>& source, RenderTexture& destination) {

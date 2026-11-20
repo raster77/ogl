@@ -74,6 +74,59 @@ struct Vec2 {
 	constexpr Vec2 operator*(float scalar) const {
 		return Vec2(x * scalar, y * scalar);
 	}
+
+	/**
+	 * @brief Negates both components.
+	 *
+	 * @return The opposite vector.
+	 */
+	constexpr Vec2 operator-() const {
+		return Vec2(-x, -y);
+	}
+
+	/**
+	 * @brief Adds a vector to this one, in place.
+	 *
+	 * @param other Vector to add.
+	 * @return `*this`.
+	 */
+	constexpr Vec2& operator+=(const Vec2& other) {
+		x += other.x;
+		y += other.y;
+		return *this;
+	}
+
+	/**
+	 * @brief Subtracts a vector from this one, in place.
+	 *
+	 * @param other Vector to subtract.
+	 * @return `*this`.
+	 */
+	constexpr Vec2& operator-=(const Vec2& other) {
+		x -= other.x;
+		y -= other.y;
+		return *this;
+	}
+
+	/**
+	 * @brief Scales this vector by a scalar, in place.
+	 *
+	 * @param scalar Scale factor applied to both components.
+	 * @return `*this`.
+	 */
+	constexpr Vec2& operator*=(float scalar) {
+		x *= scalar;
+		y *= scalar;
+		return *this;
+	}
+
+	/**
+	 * @brief Tells whether both components are exactly equal to another vector's.
+	 *
+	 * @param other Vector to compare against.
+	 * @return `true` if `x` and `y` both match (exact float comparison).
+	 */
+	constexpr bool operator==(const Vec2& other) const = default;
 };
 
 /**

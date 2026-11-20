@@ -18,7 +18,7 @@ namespace gl2d {
  * convention; `transformPoint` then applies the result to a local point the same way
  * `transformPoint2D` does for a raw `Mat4`.
  */
-class GL2D_API Transform {
+class Transform {
 public:
 	/**
 	 * @brief Builds the identity transform.
@@ -52,7 +52,7 @@ public:
 	 * @return `*this`, for chaining.
 	 * @note Not `constexpr`, unlike the rest of this class: `Mat4::rotateZ` needs `std::cos`/`std::sin`.
 	 */
-	Transform& rotate(float angleDegrees);
+	GL2D_API Transform& rotate(float angleDegrees);
 
 	/**
 	 * @brief Combines a scale into this transform.

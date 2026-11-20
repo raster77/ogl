@@ -107,10 +107,10 @@ int main() {
 		}
 	}
 
-	/* Color tween interpolates channel-wise and clamps rounding to the [0, 255] range. */
+	/* Color tween interpolates channel-wise, rounding to nearest (127.5 -> 128) rather than truncating. */
 	{
 		gl2d::Color c = gl2d::lerp(gl2d::Color(0, 0, 0, 0), gl2d::Color(255, 100, 50, 255), 0.5f);
-		if (c.r != 127 || c.g != 50 || c.b != 25 || c.a != 127) {
+		if (c.r != 128 || c.g != 50 || c.b != 25 || c.a != 128) {
 			std::printf("FAIL: Color lerp at t=0.5 wrong (got %d, %d, %d, %d)\n", c.r, c.g, c.b, c.a);
 			++bad;
 		}

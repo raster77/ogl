@@ -89,6 +89,14 @@ bool TextureAtlas::addPixels(const std::string& name, const uint8_t* rgba, uint3
 		return false;
 	}
 
+	/* Replacing is the documented behavior, but the old region stays allocated in the atlas,
+	 * unreachable: say so rather than leak the space silently. */
+	if (regions.find(name) != regions.end()) {
+		std::cerr << "[gl2d] TextureAtlas: '" << name
+				<< "' already exists; the name now points at the new image and the old region's space is lost"
+				<< std::endl;
+	}
+
 	if (extrude == 0) {
 		texture->setSubData(static_cast<uint32_t>(rect.left), static_cast<uint32_t>(rect.top), width, height,
 				rgba, width * height * 4);

@@ -50,11 +50,23 @@ public:
 	/**
 	 * @brief Builds a time interval from a number of seconds.
 	 *
-	 * @param amount Interval length, in seconds.
+	 * @param amount Interval length, in seconds. NaN gives a zero interval; a value past the
+	 * `int64_t` microsecond range saturates (converting it directly would be undefined).
 	 * @return The equivalent `Time`.
 	 */
 	static constexpr Time seconds(float amount) {
-		return Time(static_cast<int64_t>(amount * 1000000.0f));
+		float micro = amount * 1000000.0f;
+		if (!(micro == micro)) {
+			return Time(0);
+		}
+		/* 2^63, exactly representable as a float: the first value that no longer fits an int64_t. */
+		if (micro >= 9223372036854775808.0f) {
+			return Time(INT64_MAX);
+		}
+		if (micro <= -9223372036854775808.0f) {
+			return Time(INT64_MIN);
+		}
+		return Time(static_cast<int64_t>(micro));
 	}
 
 	/**

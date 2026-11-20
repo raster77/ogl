@@ -702,6 +702,32 @@ public:
 			const std::shared_ptr<Texture2D>& texture = nullptr);
 
 	/**
+	 * @brief Draws a triangle list so that no pixel is blended more than once, however many of the
+	 * triangles cover it -- for translucent geometry built from overlapping pieces (a stroke's
+	 * segment quads, joins and feathers), which would otherwise darken wherever pieces overlap.
+	 *
+	 * The first triangle, in vertex order, that covers a pixel wins it; later ones are rejected by
+	 * the stencil test. Order the list accordingly (solid pieces before the soft edges around them).
+	 * Done with one stencil increment per pixel during the draw and a second, colorless pass of the
+	 * same triangles that undoes it, so the stencil buffer ends exactly as it started and an active
+	 * exact-shape clip (`beginClipMaskBuild`) keeps working underneath: the test passes only where
+	 * the clip's stencil value is, and the increment never leaves it raised. Costs two draw calls
+	 * and one extra vertex upload. On a target with no stencil buffer the stencil test always
+	 * passes, so the draw degrades to the plain overlapping one.
+	 *
+	 * @param transform Local-to-world transform, as `drawPrimitives`'s.
+	 * @param vertices Triangle-list vertices.
+	 * @param count Number of vertices; a no-op if zero.
+	 * @param blendMode Blend mode, as `drawPrimitives`'s.
+	 * @param texture Texture sampled by the default shader, as `drawPrimitives`'s.
+	 * @param customShader Custom shader for both passes, as `drawPrimitives`'s.
+	 */
+	void drawTrianglesSingleCoverage(const Mat4& transform, const Vertex* vertices,
+			std::size_t count, const BlendMode& blendMode = BlendMode::ALPHA,
+			const std::shared_ptr<Texture2D>& texture = nullptr,
+			const std::shared_ptr<Shader>& customShader = nullptr);
+
+	/**
 	 * @brief Like the other `drawPrimitives` overload, but backed by a caller-owned `PrimitiveCache`
 	 * that persists across frames: the CPU transform pass and the GPU upload are skipped entirely
 	 * when neither `vertices` nor `transform` changed since the cache's last draw, leaving only the
@@ -793,7 +819,91 @@ private:
 	 * GL call this class makes -- `makeContextCurrent` is the only member the layer needs. */
 	friend class ImGuiLayer;
 
+	/* RenderTexture's constructor and destructor need to know which window's context owns their GL
+	 * objects (`getContextWindow`/`findLiveWindow`) and to detach from it (`releaseRenderTarget`). */
+	friend class RenderTexture;
+
 	static constexpr uint32_t MAX_TEXTURE_SLOTS = 8;
+
+	/** @brief Most events `eventQueue` keeps for a caller that does not poll; see `enqueueEvent`. */
+	static constexpr std::size_t MAX_QUEUED_EVENTS = 4096;
+
+	/** @brief Safety margin, in pixels, added around a raw primitive's box before culling it. */
+	static constexpr float PRIMITIVE_CULL_MARGIN_PIXELS = 2.0f;
+
+	/**
+	 * @brief Returns `candidate` if it is a currently open window, else `nullptr`.
+	 *
+	 * Lets an object that remembers a window (`RenderTexture`) tell whether it still exists, without
+	 * dereferencing a dangling pointer.
+	 *
+	 * @param candidate Window pointer to look up; may be null or dangling.
+	 * @return The same pointer, as mutable, if the window is still open.
+	 */
+	static RenderWindow* findLiveWindow(const RenderWindow* candidate);
+
+	/**
+	 * @brief Gets the open window whose GL context is current, i.e. the one a GL object created right
+	 * now would belong to.
+	 *
+	 * @return That window, or `nullptr` if none is current.
+	 */
+	static RenderWindow* getContextWindow();
+
+	/**
+	 * @brief Makes this window's context current and, if `target` is the active render target, switches
+	 * back to the window's own framebuffer.
+	 *
+	 * Called by `~RenderTexture` before it deletes the framebuffer: leaves `activeRenderView`,
+	 * `activeFramebufferId` and `clipMaskFramebuffer` pointing at nothing freed. Whatever was batched
+	 * for the target is flushed into it first.
+	 *
+	 * @param target Render texture about to be destroyed.
+	 */
+	void releaseRenderTarget(const RenderTexture& target);
+
+	/**
+	 * @brief Clears color and stencil of the currently bound target, ignoring the scissor rectangle.
+	 *
+	 * Shared by both `clear` overloads. The scissor is suspended around `glClear` and re-applied
+	 * after, so a rectangle left over by a `Canvas::clip()` or `setScissor` cannot leave the rest of
+	 * the target holding last frame's pixels.
+	 *
+	 * @param color Color to clear to.
+	 */
+	void clearBoundTarget(const Color& color);
+
+	/**
+	 * @brief Queues an event for `pollEvent`, keeping the queue bounded.
+	 *
+	 * A `MouseMoved` directly after another one replaces it (the payload is an absolute position, so
+	 * the older one carries nothing the newer lacks). Past `MAX_QUEUED_EVENTS`, further events are
+	 * dropped, except `Closed`, `KeyReleased` and `MouseButtonReleased`, which are never lost
+	 * (a lost release leaves a caller's held-key state stuck on).
+	 *
+	 * @param event Event to queue.
+	 */
+	void enqueueEvent(const Event& event);
+
+	/**
+	 * @brief Takes ownership of a `PrimitiveCache` for this window's context.
+	 *
+	 * VAOs are not shared between GL contexts, so a cache last used by another window holds objects
+	 * that are meaningless here. Those are released (in their own context if it is still open) and
+	 * the cache is emptied so it rebuilds. A no-op when the cache already belongs to this window.
+	 *
+	 * @param cache Cache about to be drawn.
+	 */
+	void claimPrimitiveCache(PrimitiveCache& cache);
+
+	/**
+	 * @brief Converts a length in pixels of the active render target to world units of its view.
+	 *
+	 * @param pixels Length in pixels.
+	 * @return The matching length in world units (the larger of the two axes' scales); 0 if the
+	 * view or its viewport is degenerate.
+	 */
+	float pixelsToWorld(float pixels) const;
 
 	/** @brief Upper bound on `WindowProps::maxQuads`, so that the derived index count cannot overflow. */
 	static constexpr uint32_t MAX_QUADS_LIMIT = 1000000;
@@ -1093,8 +1203,11 @@ private:
 	 * Called by every draw path that uses the default shader, right before it issues its draw call,
 	 * so that neither a missing `clear()` nor a program bound by user code in between can leave the
 	 * batch drawing with the wrong program or a stale view-projection matrix.
+	 *
+	 * @param blendMode Blend mode the draw is about to use; its `premultiplyTexels` flag sets the
+	 * shader's `u_PremultiplyTexels` uniform.
 	 */
-	void bindDefaultShader();
+	void bindDefaultShader(const BlendMode& blendMode);
 
 	/**
 	 * @brief Binds a texture and a custom shader ahead of a draw call, batched or immediate.
@@ -1104,9 +1217,11 @@ private:
 	 *
 	 * @param customShader Custom shader to bind; must be valid.
 	 * @param texture Texture to sample, or an empty pointer to use the white texture.
+	 * @param blendMode Blend mode the draw is about to use; its `premultiplyTexels` flag sets the
+	 * shader's `u_PremultiplyTexels` uniform when the shader declares one.
 	 */
 	void bindCustomShader(const std::shared_ptr<Shader>& customShader,
-			const std::shared_ptr<Texture2D>& texture);
+			const std::shared_ptr<Texture2D>& texture, const BlendMode& blendMode);
 
 	/**
 	 * @brief Translates a blend mode to `GL_BLEND`-related state and applies it via
@@ -1279,6 +1394,11 @@ private:
 	 * from in shutdown(), the same lifetime windowCount tracks. */
 	static std::vector<RenderWindow*> liveWindows;
 
+	/* Identifies this window's GL context, unique for the process (an address would be reused by a
+	 * later window). 0 until create() succeeds. PrimitiveCache records it to notice a window change. */
+	static uint64_t nextContextId;
+	uint64_t contextId = 0;
+
 	std::shared_ptr<Shader> shader;
 	View currentView;
 	View defaultView;
@@ -1313,6 +1433,10 @@ private:
 	 * endClipMaskBuild), or empty while no clip is active. bindRenderTarget enables GL_STENCIL_TEST
 	 * only while this is the bound target. */
 	std::optional<uint32_t> clipMaskFramebuffer;
+
+	/* Depth (layer count) of the clip mask held by clipMaskFramebuffer: the stencil value of every
+	 * pixel still inside the clip. drawTrianglesSingleCoverage builds on it. */
+	int clipMaskDepth = 0;
 
 	/* Rectangle passed to setScissor, in top-left-origin, Y-down pixels of the active render target;
 	 * empty while the scissor test is disabled (the default, or after resetScissor). */

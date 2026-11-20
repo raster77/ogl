@@ -199,8 +199,8 @@ enum class TextBaseline {
  *   exactly one of a flat color, a gradient or a pattern at a time, matching the real API: setting
  *   any one of `setFillColor`/`setFillGradient`/`setFillPattern` clears whichever of the other two
  *   was set on that style (and the equivalent trio for stroke). `fillText` does not consult the
- *   gradient or pattern, only the flat fill color -- either one set as the fill style shows
- *   through shapes but not text.
+ *   gradient or pattern, only the flat fill color, and neither does `strokeText` for the stroke
+ *   style -- a gradient or pattern set as the style shows through shapes but not text.
  * - **`globalCompositeOperation` is a fixed-function subset.** `setGlobalCompositeOperation`
  *   accepts a `CompositeOperation` rather than the real API's ~26 named modes: only the ones a
  *   `BlendMode` factor pair can reproduce on this engine's fixed-function blending
@@ -212,12 +212,11 @@ enum class TextBaseline {
  *   Four of the seven (`DestinationOver`/`Xor`/`Multiply`/`Screen`) only come out right on a source
  *   whose RGB has already been multiplied by its own alpha, since their factor pair has no
  *   `SrcAlpha` left to spend on it. `Canvas` premultiplies for them on the way out, so
- *   `globalAlpha` and a translucent fill/stroke color behave as they should -- but only for the
- *   colors it computes itself. A **texture** carrying its own per-texel alpha (`drawImage`, and
- *   `fillText`'s glyph coverage) is sampled inside the shader, past the point anything here can
- *   fold its alpha in: under those four operations, a partly transparent image or an antialiased
- *   glyph edge still composites as if it were opaque. Premultiplying a texture is the one part of
- *   this that needs the shader the paragraph above rules out.
+ *   `globalAlpha` and a translucent fill/stroke color behave as they should. A **texture** carrying
+ *   its own per-texel alpha (`drawImage`, `fillText`'s glyph coverage, a `CanvasPattern`) is
+ *   premultiplied too: those operations' `BlendMode` carries `premultiplyTexels`, which makes the
+ *   default shader multiply each sampled texel's RGB by its alpha before the blend, so a
+ *   transparent texel with white RGB contributes nothing.
  * - **Antialiasing is an extruded edge feather, not multisampling.** Every fill and stroke
  *   boundary is drawn with a thin extra band extruded outward from it, fading from the shape's own
  *   color to that same color at zero alpha, so edges read as smooth without the window needing a
@@ -230,17 +229,17 @@ enum class TextBaseline {
  *   `fillRect` costs a draw call of its own where an aliased one joins the batch. And it is
  *   ordinary geometry laid over the shape's own, so it double-blends wherever it overlaps
  *   something already drawn (below).
- * - **A translucent stroke darkens where its own geometry overlaps.** `stroke()` submits a
- *   triangle soup -- one quad per segment, a triangle closing each joint's inner side, the
- *   `lineJoin` geometry on its outer side, plus every feather band -- and around a joint those
- *   deliberately overlap. The real API composites a stroke as a *single* shape, so a
- *   half-transparent line is half-transparent everywhere; here each overlapping layer blends
- *   again, and an area covered twice at alpha `0.5` lands at `0.75` rather than `0.5`. It shows as a
- *   darker dot at every corner of a translucent thick line, and as a slightly darker silhouette
- *   around a translucent fill. Compositing it properly means drawing the whole stroke into a
- *   stencil or an offscreen target first, which this immediate, one-draw-call-per-shape design has
- *   nowhere to put; an opaque stroke -- the common case -- is unaffected, as is a translucent one
- *   with `setAntialiasing(false)` and no joints.
+ * - **A translucent stroke is blended once per pixel, a translucent fill's silhouette is not.**
+ *   `stroke()` submits a triangle soup -- one quad per segment, a triangle closing each joint's
+ *   inner side, the `lineJoin` geometry on its outer side, plus every feather band -- and around a
+ *   joint those deliberately overlap. For a stroke that is not fully opaque (a color or
+ *   `globalAlpha` below 1; the stops of a gradient are not inspected) the soup is drawn through the
+ *   stencil buffer (`RenderWindow::drawTrianglesSingleCoverage`), so the first triangle over a pixel
+ *   wins it and the others are rejected, as the real API's single-shape composite would give. It
+ *   costs a second, colorless draw call of the same triangles, and on a target without a stencil
+ *   buffer (a `RenderTexture` built with `withStencil = false`) it degrades to the overlapping
+ *   draw. An opaque stroke -- the common case -- takes the plain path. A translucent *fill* is
+ *   unaffected by this: its feather band still lays a slightly darker silhouette around it.
  * - **Still no filters, `arcTo`, or `transform(...)`.** A filter would need `PostProcessChain` wired
  *   into a per-draw-call pass this immediate pipeline has nowhere to insert; `arcTo`'s tangent-arc
  *   corner can always be spelled out with `lineTo`/`arc` by hand; `transform(...)` would multiply
@@ -305,6 +304,8 @@ enum class TextBaseline {
  *   real API's simpler three-argument one that writes an `ImageData` in full.
  * - **`rotate` takes radians**, not degrees -- the one place this engine departs from
  *   `Transformable::rotate`'s degrees, to match the real API's `ctx.rotate(radians)` exactly.
+ * - **A `Canvas` holds a reference to its `RenderWindow`**, so it must be destroyed before the
+ *   window (declare it after the window) and cannot be copy- or move-assigned.
  */
 class GL2D_API Canvas {
 public:
@@ -324,7 +325,10 @@ public:
 	/**
 	 * @brief Pushes a copy of the current transform and style state onto an internal stack.
 	 *
-	 * The counterpart of `restore()`. Does not affect the current path.
+	 * The counterpart of `restore()`. Does not affect the current path. The stack is capped at 1024
+	 * levels, so a `save()` never matched by a `restore()` in a render loop cannot grow memory
+	 * without bound: past the cap the call is only counted, and the matching `restore()` calls
+	 * consume that count before popping anything.
 	 */
 	void save();
 
@@ -1050,16 +1054,16 @@ public:
 	 * @brief Tests whether a point falls within the current path's stroked outline at the current
 	 * line width, in the style of the real API's `isPointInStroke`.
 	 *
-	 * A smaller surface than the real API's own: distance is measured to the nearest point of each
-	 * segment (a capsule test, effectively rounding every join and cap regardless of `lineJoin`/
-	 * `lineCap`) and the current `lineDash` is ignored (the whole stroke is tested as if solid) --
-	 * both reasonable approximations for hit-testing, where a pixel-exact join/cap/dash shape matters
-	 * far less than for `stroke()`'s actual drawn pixels. `(x, y)` is read in the same coordinate
-	 * system `isPointInPath`'s is. `false` if the current line width is `0`.
+	 * The point is tested against the same geometry `stroke()` draws (without the antialiasing
+	 * feather), so the current `lineCap`, `lineJoin`, `miterLimit` and `lineDash` all count: a point
+	 * past the end of a `Butt` stroke, or in a gap between dashes, is outside. `(x, y)` is read in
+	 * the same coordinate system `isPointInPath`'s is. `false` if the current line width is `0`.
+	 * Rebuilds the stroke geometry on every call, so it is meant for occasional hit-tests rather than
+	 * one per pixel.
 	 *
 	 * @param x Test point's X coordinate.
 	 * @param y Test point's Y coordinate.
-	 * @return `true` if the point falls within half the current line width of any subpath segment.
+	 * @return `true` if the point falls inside the stroked outline.
 	 */
 	bool isPointInStroke(float x, float y) const;
 
@@ -1072,8 +1076,7 @@ public:
 	 * @param path Path to test against.
 	 * @param x Test point's X coordinate.
 	 * @param y Test point's Y coordinate.
-	 * @return `true` if the point falls within half the current line width of any of `path`'s
-	 * segments.
+	 * @return `true` if the point falls inside `path`'s stroked outline.
 	 */
 	bool isPointInStroke(const Path2D& path, float x, float y) const;
 
@@ -1395,8 +1398,11 @@ private:
 	 * @param vertices Triangle-list vertices, colored as `withAlpha` left them; premultiplied in
 	 * place when the current composite operation expects it (see `blendReadyColor`). A no-op if
 	 * empty.
+	 * @param singleCoverage `true` to blend each pixel once however many triangles overlap it (see
+	 * `RenderWindow::drawTrianglesSingleCoverage`) -- what a translucent stroke needs. The run is
+	 * reordered so the solid triangles come before the feather ones.
 	 */
-	void submitVertices(std::vector<Vertex>& vertices);
+	void submitVertices(std::vector<Vertex>& vertices, bool singleCoverage = false);
 
 	/**
 	 * @brief Same as `submitVertices(std::vector<Vertex>&)`, but through an explicit transform
@@ -1406,8 +1412,10 @@ private:
 	 *
 	 * @param vertices Triangle-list vertices, as the single-argument overload takes them.
 	 * @param transform Local-to-world transform to draw through, in place of `currentState().transform`.
+	 * @param singleCoverage As in the other overload.
 	 */
-	void submitVertices(std::vector<Vertex>& vertices, const Mat4& transform);
+	void submitVertices(std::vector<Vertex>& vertices, const Mat4& transform,
+			bool singleCoverage = false);
 
 	/**
 	 * @brief Submits a built triangle run the same way `submitVertices` does, but sampled from a
@@ -1427,8 +1435,10 @@ private:
 	 * overwritten in place with each vertex's pattern texture coordinate, and premultiplied when
 	 * the current composite operation expects it. A no-op if empty.
 	 * @param pattern Pattern to sample; a no-op if its texture is empty or invalid.
+	 * @param singleCoverage As in `submitVertices`.
 	 */
-	void submitPatternVertices(std::vector<Vertex>& vertices, const CanvasPattern& pattern);
+	void submitPatternVertices(std::vector<Vertex>& vertices, const CanvasPattern& pattern,
+			bool singleCoverage = false);
 
 	/**
 	 * @brief Fills an axis-aligned quad with a flat color, or if given a gradient or a pattern --
@@ -1571,22 +1581,9 @@ private:
 	void rebuildClipMask();
 
 	/**
-	 * @brief Opens a new subpath at the point the just-closed subpath started from -- the shared
-	 * step `closePath`, `rect` and `roundRect` all end on.
-	 *
-	 * See `closePath` for why a closed subpath must not stay the one further path commands extend.
-	 * The single-point subpath this leaves behind costs nothing if the caller goes straight on to
-	 * `beginPath`/`moveTo` or to a draw: `fill` ignores any subpath holding fewer than 3 points and
-	 * `stroke` any holding fewer than 2, so it contributes no geometry until something extends it.
-	 *
-	 * A no-op if the path is empty or its last subpath holds no point.
-	 */
-	void startSubpathAfterClose();
-
-	/**
 	 * @brief One subpath of the current path -- an alias for `Path2D::Subpath`, so `fillSubpaths`/
 	 * `strokeSubpaths`/`clipSubpaths` and the point-in-path/point-in-stroke helpers below can read
-	 * either this `Canvas`'s own `subpaths` or an external `Path2D`'s `getSubpaths()` through the
+	 * either this `Canvas`'s own `currentPath` or an external `Path2D`'s `getSubpaths()` through the
 	 * exact same parameter type.
 	 */
 	using Subpath = Path2D::Subpath;
@@ -1668,9 +1665,12 @@ private:
 	RenderWindow& window;
 	std::vector<State> stateStack;
 
+	/* save() calls refused for hitting the stack cap and not yet paid back by a restore(). */
+	std::size_t overflowedSaveCount = 0;
+
 	/* Every subpath started since the last beginPath(), in order; consumed by fill()/stroke(). See
 	 * the class documentation's note on multiple subpaths. */
-	std::vector<Subpath> subpaths;
+	Path2D currentPath;
 
 	/* Triangle run under construction, reused across draws: fill(), stroke(), strokeRect() and
 	 * submitQuad() each clear() it (never shrink it) on the way in and hand it to submitVertices on

@@ -41,6 +41,14 @@ public:
 	 * data members of a dllimport class, which MSVC rejects (C2491) in every consumer. */
 	GL2D_API Vec4 toVec4() const;
 
+	/**
+	 * @brief Tells whether all four channels match another color's.
+	 *
+	 * @param other Color to compare against.
+	 * @return `true` if `r`, `g`, `b` and `a` are all equal.
+	 */
+	constexpr bool operator==(const Color& other) const = default;
+
 	/** @brief Red channel, 0-255. */
 	uint8_t r;
 

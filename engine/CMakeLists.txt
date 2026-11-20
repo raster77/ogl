@@ -30,6 +30,7 @@ add_library(engine ${GL2D_LIB_TYPE}
     src/Path2D.cpp
     src/PostProcessChain.cpp
     src/PostProcessEffect.cpp
+    src/PreciseSleep.cpp
     src/PrimitiveArray.cpp
     src/RectangleShape.cpp
     src/RenderTexture.cpp

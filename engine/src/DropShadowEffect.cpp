@@ -111,7 +111,7 @@ void DropShadowEffect::ensureShadowTarget(uint32_t width, uint32_t height) {
 		return;
 	}
 
-	shadowTarget = std::make_unique<RenderTexture>(width, height);
+	shadowTarget = std::make_unique<RenderTexture>(width, height, Texture2D::Format::RGBA, false);
 }
 
 void DropShadowEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D>& source, RenderTexture& destination) {

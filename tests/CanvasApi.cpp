@@ -828,16 +828,19 @@ int main() {
 	check("stroke pattern: no ink above the line", !regionHasInk(20, 100, 220, 114, h, 0, 0, 0));
 	canvas.setStrokePattern(nullptr);
 
-	std::printf("patterns (repetition sets the texture's wrap mode):\n");
+	std::printf("patterns (repetition is applied in the shader, not through the texture's wrap mode):\n");
 	{
+		/* A texture is shared with whatever else draws it, so creating a pattern must leave its wrap
+		 * mode alone whatever the repetition. */
+		bool wasRepeated = texture->isRepeated();
 		canvas.createPattern(texture, gl2d::PatternRepetition::Repeat);
-		check("Repeat wraps both axes", texture->isRepeated());
+		check("Repeat leaves the texture's wrap mode alone", texture->isRepeated() == wasRepeated);
 		canvas.createPattern(texture, gl2d::PatternRepetition::NoRepeat);
-		check("NoRepeat clamps both axes", !texture->isRepeated());
+		check("NoRepeat leaves the texture's wrap mode alone", texture->isRepeated() == wasRepeated);
 		canvas.createPattern(texture, gl2d::PatternRepetition::RepeatX);
-		check("RepeatX leaves the Y axis clamped (not fully repeated)", !texture->isRepeated());
+		check("RepeatX leaves the texture's wrap mode alone", texture->isRepeated() == wasRepeated);
 		canvas.createPattern(texture, gl2d::PatternRepetition::RepeatY);
-		check("RepeatY leaves the X axis clamped (not fully repeated)", !texture->isRepeated());
+		check("RepeatY leaves the texture's wrap mode alone", texture->isRepeated() == wasRepeated);
 	}
 
 	std::printf("patterns (invalid texture is a no-op, like drawImage):\n");

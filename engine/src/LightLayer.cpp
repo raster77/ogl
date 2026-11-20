@@ -57,7 +57,7 @@ void main()
 )";
 
 LightLayer::LightLayer(uint32_t width, uint32_t height) :
-		lightMap(std::make_unique<RenderTexture>(width, height, Texture2D::Format::RGBA16F)),
+		lightMap(std::make_unique<RenderTexture>(width, height, Texture2D::Format::RGBA16F, false)),
 		lightShader(std::make_shared<Shader>(RenderWindow::getDefaultVertexSource(),
 				LIGHT_FRAGMENT_SOURCE)),
 		ambientColor(Color::BLACK) {
@@ -76,7 +76,7 @@ void LightLayer::resize(uint32_t width, uint32_t height) {
 		return;
 	}
 
-	lightMap = std::make_unique<RenderTexture>(width, height, Texture2D::Format::RGBA16F);
+	lightMap = std::make_unique<RenderTexture>(width, height, Texture2D::Format::RGBA16F, false);
 
 	/* Reallocated lazily at the new size by the next shadowed light, which may now succeed. */
 	scratch.reset();
@@ -130,6 +130,11 @@ std::size_t LightLayer::getOccluderCount() const {
 void LightLayer::drawLight(RenderWindow& window, const Light& light) {
 	const float DEGREES_TO_RADIANS = std::numbers::pi_v<float> / 180.0f;
 	float radius = light.getRadius();
+
+	/* A zero-width cone lights nothing, and its smoothstep edges would coincide (undefined in GLSL). */
+	if (light.getConeAngle() <= 0.0f) {
+		return;
+	}
 
 	float outer = -2.0f;
 	float inner = -1.5f;
@@ -356,7 +361,7 @@ void LightLayer::render(RenderWindow& window, const View& view) {
 		 * light of every frame would only repeat it. Such a light is then drawn unshadowed. */
 		if (shadowed && !scratch && !scratchFailed) {
 			scratch = std::make_unique<RenderTexture>(lightMap->getWidth(), lightMap->getHeight(),
-					Texture2D::Format::RGBA16F);
+					Texture2D::Format::RGBA16F, false);
 			if (!scratch->isValid()) {
 				scratch.reset();
 				scratchFailed = true;

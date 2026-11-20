@@ -11,6 +11,8 @@
 
 namespace gl2d {
 
+class RenderWindow;
+
 /**
  * @brief An offscreen render target backed by a framebuffer object and a color texture.
  *
@@ -52,12 +54,23 @@ public:
 	 * @param height Height, in texels.
 	 * @param format Pixel format of the color texture; `Format::RGBA16F` for a target that must hold
 	 * values above 1 (and then stays valid only if the driver can render to it, else invalid).
+	 * @param withStencil Whether to attach a depth/stencil renderbuffer (4 bytes per texel). Only
+	 * `Canvas::clip()`'s exact-shape clip mask needs one; an intermediate target that only ever
+	 * receives full-screen passes (blur, bloom, light maps) can pass `false` to save that memory.
+	 * Clearing such a target is still fine; building a clip mask on it is not supported.
 	 */
-	RenderTexture(uint32_t width, uint32_t height, Texture2D::Format format = Texture2D::Format::RGBA);
+	RenderTexture(uint32_t width, uint32_t height, Texture2D::Format format = Texture2D::Format::RGBA,
+			bool withStencil = true);
 
 	/**
 	 * @brief Deletes the underlying framebuffer object; the color texture and depth/stencil
 	 * renderbuffer are released with it.
+	 *
+	 * If this target is the one its `RenderWindow` is currently drawing into, the window is first
+	 * switched back to its own framebuffer (flushing whatever is pending into this target), so it
+	 * never keeps a dangling pointer to this object's view or a stale framebuffer id. The GL calls
+	 * run against the window's context, made current for the occasion; if that window is already
+	 * gone, its context took the GL objects with it and nothing is deleted.
 	 */
 	~RenderTexture();
 
@@ -119,6 +132,9 @@ private:
 	 * overload. The same pattern Drawable uses to let only RenderWindow call its protected draw. */
 	friend class RenderWindow;
 
+	/* The window whose context was current at construction, i.e. the one the GL objects belong to.
+	 * Never dereferenced without RenderWindow::findLiveWindow, since the window may be destroyed first. */
+	RenderWindow* owner;
 	uint32_t rendererId;
 	uint32_t depthStencilRenderbuffer;
 	uint32_t width;

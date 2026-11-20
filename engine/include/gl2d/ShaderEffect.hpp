@@ -80,8 +80,9 @@ public:
 	 *
 	 * @param uniformName `sampler2D` uniform the texture is bound to.
 	 * @param texture Texture to bind, or an empty pointer to remove a previously set input.
+	 * @return `false` if the input was dropped because `MAX_EXTRA_INPUTS` is reached; `true` otherwise.
 	 */
-	void setInput(const std::string& uniformName, const std::shared_ptr<Texture2D>& texture);
+	bool setInput(const std::string& uniformName, const std::shared_ptr<Texture2D>& texture);
 
 	/**
 	 * @brief Binds the chain's untouched scene texture under a uniform name, on the next free unit.

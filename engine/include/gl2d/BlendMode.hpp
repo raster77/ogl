@@ -43,8 +43,9 @@ public:
 	};
 
 	/**
-	 * @brief Builds the default blend mode: standard alpha blending (`SrcAlpha`,
-	 * `OneMinusSrcAlpha`, `Add`, applied to both color and alpha).
+	 * @brief Builds the default blend mode: standard alpha blending. Color uses (`SrcAlpha`,
+	 * `OneMinusSrcAlpha`, `Add`); alpha uses (`One`, `OneMinusSrcAlpha`, `Add`), so the
+	 * destination alpha is `a + ad * (1 - a)`, as with `sf::BlendAlpha`.
 	 */
 	constexpr BlendMode() = default;
 
@@ -55,11 +56,18 @@ public:
 	 * @param destinationFactor Factor applied to the destination (already in the framebuffer)
 	 * color and alpha.
 	 * @param blendEquation How the scaled source and destination are combined; defaults to `Add`.
+	 *
+	 * The one exception to "same for alpha" is (`SrcAlpha`, `OneMinusSrcAlpha`, `Add`): the source
+	 * factor for alpha is then `One`, which makes the result equal to `BlendMode::ALPHA` (so it
+	 * batches with it and writes the same destination alpha) rather than a near-duplicate of it.
 	 */
 	constexpr BlendMode(Factor sourceFactor, Factor destinationFactor,
 			Equation blendEquation = Equation::Add) :
 			colorSrcFactor(sourceFactor), colorDstFactor(destinationFactor),
-			colorEquation(blendEquation), alphaSrcFactor(sourceFactor),
+			colorEquation(blendEquation),
+			alphaSrcFactor(
+					(sourceFactor == Factor::SrcAlpha && destinationFactor == Factor::OneMinusSrcAlpha
+							&& blendEquation == Equation::Add) ? Factor::One : sourceFactor),
 			alphaDstFactor(destinationFactor), alphaEquation(blendEquation) {
 	}
 
@@ -85,9 +93,25 @@ public:
 	 * @brief Tells whether every factor and equation matches another blend mode's.
 	 *
 	 * @param other Blend mode to compare against.
-	 * @return `true` if all six fields are equal.
+	 * @return `true` if all seven fields are equal.
 	 */
 	constexpr bool operator==(const BlendMode& other) const = default;
+
+	/**
+	 * @brief Gets a copy of this blend mode that also multiplies each sampled texel's RGB by that
+	 * texel's own alpha before the blend factors see it.
+	 *
+	 * For factor pairs that expect a premultiplied source (see `premultiplyTexels`): the vertex color
+	 * is premultiplied by the caller, but a texture's own per-texel alpha is only known to the
+	 * fragment stage. Only the default shader honours it.
+	 *
+	 * @return This blend mode with `premultiplyTexels` set.
+	 */
+	constexpr BlendMode withPremultipliedTexels() const {
+		BlendMode copy = *this;
+		copy.premultiplyTexels = true;
+		return copy;
+	}
 
 	/** @brief Factor applied to the source (incoming) color. */
 	Factor colorSrcFactor = Factor::SrcAlpha;
@@ -98,8 +122,10 @@ public:
 	/** @brief How the scaled source and destination colors are combined. */
 	Equation colorEquation = Equation::Add;
 
-	/** @brief Factor applied to the source (incoming) alpha. */
-	Factor alphaSrcFactor = Factor::SrcAlpha;
+	/** @brief Factor applied to the source (incoming) alpha. `One` by default: the color factors
+	 * already weigh the source by its alpha, so the alpha channel composes "source over"
+	 * (`a + ad * (1 - a)`) rather than `a * a + ad * (1 - a)`. */
+	Factor alphaSrcFactor = Factor::One;
 
 	/** @brief Factor applied to the destination (already in the framebuffer) alpha. */
 	Factor alphaDstFactor = Factor::OneMinusSrcAlpha;
@@ -107,10 +133,17 @@ public:
 	/** @brief How the scaled source and destination alphas are combined. */
 	Equation alphaEquation = Equation::Add;
 
+	/** @brief Whether the default shader multiplies a sampled texel's RGB by the texel's alpha
+	 * (`false` by default). Set for factor pairs whose source must already be premultiplied, which
+	 * is what a texture with transparent-but-nonzero RGB texels needs to composite correctly. Part
+	 * of the comparison, so a change of it ends the pending quad batch like any other blend change. */
+	bool premultiplyTexels = false;
+
 	/** @brief Standard alpha blending: `src * srcAlpha + dst * (1 - srcAlpha)`. The default. */
 	static const BlendMode ALPHA;
 
-	/** @brief Additive blending: `src * srcAlpha + dst`, for glows, particles, light accumulation. */
+	/** @brief Additive blending: `src * srcAlpha + dst` on color, `a + ad` on alpha, for glows,
+	 * particles, light accumulation. */
 	static const BlendMode ADD;
 
 	/** @brief Multiplicative blending: `src * dst`, for shadows and tinting. */
@@ -129,7 +162,8 @@ public:
  * reasoning applied to its named colors. */
 inline constexpr BlendMode BlendMode::ALPHA = BlendMode();
 inline constexpr BlendMode BlendMode::ADD =
-		BlendMode(BlendMode::Factor::SrcAlpha, BlendMode::Factor::One);
+		BlendMode(BlendMode::Factor::SrcAlpha, BlendMode::Factor::One, BlendMode::Equation::Add,
+				BlendMode::Factor::One, BlendMode::Factor::One, BlendMode::Equation::Add);
 inline constexpr BlendMode BlendMode::MULTIPLY =
 		BlendMode(BlendMode::Factor::DstColor, BlendMode::Factor::Zero);
 inline constexpr BlendMode BlendMode::SCREEN =

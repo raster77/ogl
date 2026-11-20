@@ -30,6 +30,13 @@ namespace gl2d {
  *
  * Not thread-safe, matching every other class in this project that isn't explicitly documented
  * otherwise.
+ *
+ * Two things follow from the cache handing out *shared* instances. First, the state is shared too:
+ * every caller of `load("a.png")` holds the same `Texture2D`, so one consumer's `setSmooth`,
+ * `setRepeat` or `setMipmapped` changes what all the others see. A consumer needing its own
+ * settings loads its own `T` outside the manager. Second, the cache knows nothing of GL contexts:
+ * a resource loaded while one `RenderWindow` was current belongs to that window's context and is
+ * invalid in another, so use one `ResourceManager` per window when there are several.
  */
 template<typename T>
 class ResourceManager {

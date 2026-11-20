@@ -31,7 +31,7 @@ const std::shared_ptr<Shader>& ShaderEffect::getShader() const {
 	return shader;
 }
 
-void ShaderEffect::setInput(const std::string& uniformName, const std::shared_ptr<Texture2D>& texture) {
+bool ShaderEffect::setInput(const std::string& uniformName, const std::shared_ptr<Texture2D>& texture) {
 	auto existing = std::find_if(extraInputs.begin(), extraInputs.end(),
 			[&uniformName](const std::pair<std::string, std::shared_ptr<Texture2D>>& entry) {
 				return entry.first == uniformName;
@@ -41,21 +41,22 @@ void ShaderEffect::setInput(const std::string& uniformName, const std::shared_pt
 		if (existing != extraInputs.end()) {
 			extraInputs.erase(existing);
 		}
-		return;
+		return true;
 	}
 
 	if (existing != extraInputs.end()) {
 		existing->second = texture;
-		return;
+		return true;
 	}
 
 	if (extraInputs.size() >= MAX_EXTRA_INPUTS) {
 		std::cerr << "[gl2d] ShaderEffect::setInput: already at the maximum of " << MAX_EXTRA_INPUTS
 				<< " extra inputs; \"" << uniformName << "\" is ignored" << std::endl;
-		return;
+		return false;
 	}
 
 	extraInputs.emplace_back(uniformName, texture);
+	return true;
 }
 
 void ShaderEffect::setSceneInput(const std::string& uniformName) {

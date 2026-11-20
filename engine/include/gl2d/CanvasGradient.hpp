@@ -63,6 +63,14 @@ public:
 	void addColorStop(float offset, const Color& color);
 
 	/**
+	 * @brief Whether the gradient can produce a pixel that is not fully opaque.
+	 *
+	 * @return `true` if any stop has alpha below 255, if there are no stops (transparent black), or
+	 * if the gradient is radial (a point covered by neither circle is transparent).
+	 */
+	bool canBeTranslucent() const;
+
+	/**
 	 * @brief Samples the gradient's color at a point, in the coordinate system its endpoints were
 	 * given in.
 	 *

@@ -30,6 +30,11 @@ namespace gl2d {
  * Copyable and movable like any value type (no owned GPU or window resource): copy-constructing one
  * from another is this class's equivalent of the real API's `new Path2D(otherPath)`.
  *
+ * Not thread-safe, even for reads: `getPointAt`/`getTangentAt` are `const` but rebuild a mutable
+ * arc-length table the first time they run after a change, so two threads calling them on the same
+ * path race on it. Give each thread its own copy, or call one of them once (single-threaded) after
+ * the last mutation so the table is already built.
+ *
  * A smaller surface than the real API's `Path2D`: no constructor from an SVG path-data string, and
  * no `addPath` (appending one path's subpaths into another). Curves/arcs are eagerly flattened into
  * polylines as they are added (see `Canvas`'s class documentation's note on the same choice for its

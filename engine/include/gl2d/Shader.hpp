@@ -6,7 +6,9 @@
 #include "gl2d/Math.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 namespace gl2d {
@@ -50,6 +52,9 @@ public:
 
 	/**
 	 * @brief Makes this program the current one for subsequent draw calls.
+	 *
+	 * Does nothing on an invalid shader, like every setter: a program that failed to link cannot be
+	 * made current. Check `isValid()` before drawing with it.
 	 */
 	void bind() const;
 
@@ -70,7 +75,7 @@ public:
 	 * @param name Uniform name, as declared in the GLSL source.
 	 * @param value Value to set.
 	 */
-	void setInt(const std::string& name, int value);
+	void setInt(std::string_view name, int value);
 
 	/**
 	 * @brief Sets an `int` array uniform.
@@ -79,7 +84,7 @@ public:
 	 * @param values Pointer to the first element of the array.
 	 * @param count Number of elements to upload.
 	 */
-	void setIntArray(const std::string& name, const int* values, uint32_t count);
+	void setIntArray(std::string_view name, const int* values, uint32_t count);
 
 	/**
 	 * @brief Sets a `float` uniform.
@@ -87,7 +92,7 @@ public:
 	 * @param name Uniform name, as declared in the GLSL source.
 	 * @param value Value to set.
 	 */
-	void setFloat(const std::string& name, float value);
+	void setFloat(std::string_view name, float value);
 
 	/**
 	 * @brief Sets a `vec2` uniform.
@@ -95,7 +100,7 @@ public:
 	 * @param name Uniform name, as declared in the GLSL source.
 	 * @param value Value to set.
 	 */
-	void setFloat2(const std::string& name, const Vec2& value);
+	void setFloat2(std::string_view name, const Vec2& value);
 
 	/**
 	 * @brief Sets a `vec3` uniform.
@@ -103,7 +108,7 @@ public:
 	 * @param name Uniform name, as declared in the GLSL source.
 	 * @param value Value to set.
 	 */
-	void setFloat3(const std::string& name, const Vec3& value);
+	void setFloat3(std::string_view name, const Vec3& value);
 
 	/**
 	 * @brief Sets a `vec4` uniform.
@@ -111,7 +116,7 @@ public:
 	 * @param name Uniform name, as declared in the GLSL source.
 	 * @param value Value to set.
 	 */
-	void setFloat4(const std::string& name, const Vec4& value);
+	void setFloat4(std::string_view name, const Vec4& value);
 
 	/**
 	 * @brief Sets a `mat4` uniform.
@@ -119,7 +124,7 @@ public:
 	 * @param name Uniform name, as declared in the GLSL source.
 	 * @param matrix Matrix to upload, in column-major order.
 	 */
-	void setMat4(const std::string& name, const Mat4& matrix);
+	void setMat4(std::string_view name, const Mat4& matrix);
 
 	/**
 	 * @brief Tells whether a uniform exists in this program, without logging anything.
@@ -134,7 +139,7 @@ public:
 	 * @param name Uniform name, as declared in the GLSL source.
 	 * @return `true` if the uniform is declared and not optimized out.
 	 */
-	bool hasUniform(const std::string& name);
+	bool hasUniform(std::string_view name);
 
 private:
 	/**
@@ -152,7 +157,7 @@ private:
 	 * @param name Uniform name, as declared in the GLSL source.
 	 * @return The uniform's location, or -1 if it doesn't exist.
 	 */
-	int getUniformLocation(const std::string& name);
+	int getUniformLocation(std::string_view name);
 
 	/**
 	 * @brief One cached uniform location, plus whether its absence has already been logged.
@@ -166,9 +171,22 @@ private:
 		bool missReported;
 	};
 
+	/**
+	 * @brief Hash accepting `std::string`, `std::string_view` and `const char*` alike, so a lookup by
+	 * view (heterogeneous `find`) never builds a `std::string` -- a name over the small-string limit
+	 * would allocate on every call otherwise.
+	 */
+	struct NameHash {
+		using is_transparent = void;
+
+		std::size_t operator()(std::string_view name) const {
+			return std::hash<std::string_view>{}(name);
+		}
+	};
+
 	uint32_t rendererId;
 	bool valid;
-	std::unordered_map<std::string, CachedUniform> uniformLocationCache;
+	std::unordered_map<std::string, CachedUniform, NameHash, std::equal_to<>> uniformLocationCache;
 };
 
 } /* namespace gl2d */

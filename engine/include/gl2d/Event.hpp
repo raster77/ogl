@@ -80,6 +80,12 @@ public:
 
 		/** @brief Whether a system key (Windows/Cmd) was held. */
 		bool system;
+
+		/**
+		 * @brief Whether this event is an auto-repeat of a key already held down (`false` for the
+		 * initial press). Test it to keep a toggle (pause, fullscreen) from firing in a loop.
+		 */
+		bool repeat = false;
 	};
 
 	/** @brief A key was released. */

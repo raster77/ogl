@@ -25,10 +25,9 @@ class Texture2D;
  * blur passes) before this class existed, parametrized (`setThreshold`/`setIntensity`
  * instead of the example's hardcoded `smoothstep(0.35, 0.75, ...)` / `x 1.6`).
  *
- * Reads `PostProcessContext::scene` (the chain's untouched scene texture) for its composite
- * step, so -- like `ShaderEffect::setSceneInput` -- it only behaves correctly as a
- * `PostProcessChain` effect or through `run()`'s explicit `scene` parameter, not by being
- * fed an arbitrary source/destination pair with no matching scene.
+ * In a chain, the composite adds the glow to the effect's own source (the previous effect's
+ * output) unless `setCompositeOnScene(true)` selects the chain's untouched scene instead.
+ * `run()` takes its scene explicitly.
  *
  * The bright-pass and the blur run on a target downscaled by `getDownscale()` (2 by default),
  * and only the final composite is full resolution -- the conventional arrangement for bloom,
@@ -135,6 +134,26 @@ public:
 	uint32_t getDownscale() const;
 
 	/**
+	 * @brief Chooses what the glow is added onto when this effect runs inside a `PostProcessChain`.
+	 *
+	 * By default (`false`) the glow lands on the effect's own source, i.e. the output of the previous
+	 * effect, so an effect placed before the bloom (lighting, a color grade) stays visible. With
+	 * `true` it lands on `PostProcessContext::scene`, the raw scene before any effect, which drops
+	 * the previous effects from the base image and keeps only their reflection in the glow.
+	 * Has no effect on `run()`, which takes its scene explicitly.
+	 *
+	 * @param compositeOnScene True to compose onto the chain's raw scene instead of the source.
+	 */
+	void setCompositeOnScene(bool compositeOnScene);
+
+	/**
+	 * @brief Tells whether the chain's raw scene is used as the composite base.
+	 *
+	 * @return True if composing onto `PostProcessContext::scene`, false for the source.
+	 */
+	bool isCompositeOnScene() const;
+
+	/**
 	 * @brief Runs bright-pass, blur and composite directly, without a `PostProcessChain`.
 	 *
 	 * See this class's documentation for why this exists alongside the protected `apply`.
@@ -187,6 +206,8 @@ private:
 	float blurRadius;
 
 	uint32_t downscale;
+
+	bool compositeOnScene;
 
 	/* Reported once rather than every frame; see BlurEffect for the same flag and reasoning. */
 	bool targetFailureReported;

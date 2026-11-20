@@ -18,7 +18,14 @@ namespace {
  * isn't over-tessellated and a huge one can't allocate unreasonably.
  */
 uint32_t bezierSegmentCount(float controlPolygonLength) {
-	return std::clamp(static_cast<uint32_t>(controlPolygonLength / 8.0f) + 1, 4u, 128u);
+	/* Clamped in float *before* the cast: converting a NaN, an infinity or a value past uint32_t's
+	 * range is undefined behaviour. A NaN fails the comparison and takes the minimum. */
+	float segments = controlPolygonLength / 8.0f + 1.0f;
+	if (!(segments > 4.0f)) {
+		return 4u;
+	}
+
+	return static_cast<uint32_t>(std::min(segments, 128.0f));
 }
 
 /**
@@ -145,6 +152,14 @@ Vec2 segmentUnitDirection(const std::vector<Vec2>& points, std::size_t segmentIn
 
 std::vector<Vec2> buildEllipseArcPoints(float x, float y, float radiusX, float radiusY,
 		float rotation, float startAngle, float endAngle, bool counterclockwise) {
+	/* A non-finite input has no sweep to tessellate: draw nothing rather than feed NaN positions
+	 * into the path. */
+	if (!std::isfinite(startAngle) || !std::isfinite(endAngle) || !std::isfinite(x)
+			|| !std::isfinite(y) || !std::isfinite(radiusX) || !std::isfinite(radiusY)
+			|| !std::isfinite(rotation)) {
+		return std::vector<Vec2>();
+	}
+
 	float rawDelta = endAngle - startAngle;
 
 	/* A raw span of a full turn or more means "the whole circle", which a plain fmod would collapse
@@ -164,6 +179,7 @@ std::vector<Vec2> buildEllipseArcPoints(float x, float y, float radiusX, float r
 
 	/* One segment per 4 degrees of sweep, so a small arc isn't over-tessellated and a large one
 	 * still reads as smooth; clamped so a degenerate or huge radius can't allocate unreasonably. */
+	/* |delta| <= 2 PI here, so the quotient is small and the cast safe. */
 	uint32_t segments = std::clamp(
 			static_cast<uint32_t>(std::abs(delta) / toRadians(4.0f)) + 1, 1u, 256u);
 
@@ -310,6 +326,18 @@ void Path2D::rect(float x, float y, float width, float height) {
 
 void Path2D::roundRect(float x, float y, float width, float height, float radius) {
 	cumulativeLengthsDirty = true;
+
+	/* The corner centres below are computed from the near edges, so a negative size (which extends
+	 * left/up from x/y) must be normalized first: with width < 0, x + width - r lies outside the
+	 * rectangle. The outline is the same set of pixels from either corner. */
+	if (width < 0.0f) {
+		x += width;
+		width = -width;
+	}
+	if (height < 0.0f) {
+		y += height;
+		height = -height;
+	}
 
 	float maxRadius = 0.5f * std::min(std::abs(width), std::abs(height));
 	float r = std::clamp(radius, 0.0f, maxRadius);

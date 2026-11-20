@@ -22,7 +22,9 @@ public:
 
 	/* No virtual destructor: this mixin declares no other virtual function, and shapes are always
 	 * owned and destroyed through Drawable (which does have one) or as concrete objects. Adding one
-	 * here would only put a second vtable pointer in every shape. */
+	 * here would only put a second vtable pointer in every shape. The destructor stays public because
+	 * a bare `Transformable` is a legitimate parent node (`setParent`); never `delete` a derived
+	 * object (`Light`, `Occluder`) through a `Transformable*`. */
 	~Transformable() = default;
 
 	/**

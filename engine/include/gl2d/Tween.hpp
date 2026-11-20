@@ -41,7 +41,7 @@ constexpr Color lerp(const Color& start, const Color& end, float t) {
 
 	auto lerpChannel = [clamped](uint8_t startChannel, uint8_t endChannel) -> uint8_t {
 		return static_cast<uint8_t>(static_cast<float>(startChannel)
-				+ (static_cast<float>(endChannel) - static_cast<float>(startChannel)) * clamped);
+				+ (static_cast<float>(endChannel) - static_cast<float>(startChannel)) * clamped + 0.5f);
 	};
 
 	return Color(lerpChannel(start.r, end.r), lerpChannel(start.g, end.g),
@@ -120,7 +120,10 @@ public:
 			return;
 		}
 
-		elapsed += deltaTime;
+		/* A negative delta would run the tween backwards and extrapolate past its start. */
+		if (deltaTime > Time::Zero) {
+			elapsed += deltaTime;
+		}
 
 		if (elapsed >= duration) {
 			if (looping) {

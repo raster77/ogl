@@ -4,6 +4,8 @@
 #include "gl2d/RenderWindow.hpp"
 #include "gl2d/Utf8.hpp"
 
+#include "TextLayout.hpp"
+
 #include <algorithm>
 
 namespace gl2d {
@@ -79,30 +81,7 @@ FloatRect SdfText::getLocalBounds() const {
 		return FloatRect();
 	}
 
-	float scale = characterSize / SdfFont::BAKED_PIXEL_HEIGHT;
-	float scaledLineHeight = font->getLineHeight() * scale;
-
-	float penX = 0.0f;
-	float maxX = 0.0f;
-	float maxY = scaledLineHeight;
-
-	for (char32_t codepoint : string) {
-		if (codepoint == U'\n') {
-			penX = 0.0f;
-			maxY += scaledLineHeight;
-			continue;
-		}
-
-		const SdfFont::Glyph* glyph = font->getGlyph(codepoint);
-		if (!glyph) {
-			continue;
-		}
-
-		penX += glyph->advance * scale;
-		maxX = std::max(maxX, penX);
-	}
-
-	return FloatRect(0.0f, 0.0f, maxX, maxY);
+	return measureTextBounds(*font, string, characterSize);
 }
 
 FloatRect SdfText::getGlobalBounds() const {
@@ -150,12 +129,15 @@ void SdfText::draw(RenderWindow& target, const RenderStates& states) const {
 			continue;
 		}
 
-		Vec2 topLeft = pen + glyph->bearing * scale;
-		Vec2 size = glyph->size * scale;
+		/* An outline-less glyph (a space) has nothing to draw, only an advance. */
+		if (glyph->size.x != 0.0f && glyph->size.y != 0.0f) {
+			Vec2 topLeft = pen + glyph->bearing * scale;
+			Vec2 size = glyph->size * scale;
 
-		Mat4 glyphTransform = Mat4::translatedBy(transform, topLeft);
-		target.drawQuad(glyphTransform, size, color, font->getTexture(), shader, states.blendMode,
-				glyph->texCoordMin, glyph->texCoordMax);
+			Mat4 glyphTransform = Mat4::translatedBy(transform, topLeft);
+			target.drawQuad(glyphTransform, size, color, font->getTexture(), shader, states.blendMode,
+					glyph->texCoordMin, glyph->texCoordMax);
+		}
 
 		pen.x += glyph->advance * scale;
 	}

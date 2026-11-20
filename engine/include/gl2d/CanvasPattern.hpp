@@ -4,6 +4,7 @@
 #include "gl2d/ApiExport.hpp"
 
 #include "gl2d/Math.hpp"
+#include "gl2d/Shader.hpp"
 #include "gl2d/Texture.hpp"
 
 #include <memory>
@@ -14,29 +15,17 @@ namespace gl2d {
  * @brief How a `CanvasPattern` tiles its image beyond its own bounds, in the style of the real
  * Canvas 2D API's `createPattern` repetition argument.
  *
- * A clamped axis (every value but `Repeat`) is approximated by `GL_CLAMP_TO_EDGE`, i.e. the
- * texture's own edge row/column of texels stretches outward forever along that axis -- not the
- * real API's actual behavior, which stops painting anything at all past the image's edge on a
- * clamped axis (transparent beyond it). This engine's `Texture2D` has no "clamp to a transparent
- * border" wrap mode, only edge-clamp, so `RepeatX`/`RepeatY`/`NoRepeat` read as a streak of the
- * edge pixels' color rather than empty space beyond the tile -- correct where a pattern's edge
- * pixels already are the color the surrounding fill should read as (a common case: a swatch cut
- * from a larger flat-ish texture), visibly different otherwise (a pattern with a hard, contrasting
- * edge).
+ * A non-repeating axis (every value but `Repeat`) paints nothing past the image's edge on that
+ * axis, as the real API does: the pattern's shader makes it transparent there.
  */
 enum class PatternRepetition {
 	/** @brief Tiles along both axes -- the real API's `"repeat"`, and its default. */
 	Repeat,
-	/** @brief Tiles along the horizontal axis, clamps (stretches the edge column of texels on)
-	 * the vertical one -- approximates the real API's `"repeat-x"`; see this enum's own
-	 * documentation for how the clamped axis differs from the real API's. */
+	/** @brief Tiles along the horizontal axis only -- the real API's `"repeat-x"`. */
 	RepeatX,
-	/** @brief Tiles along the vertical axis, clamps (stretches the edge row of texels on) the
-	 * horizontal one -- approximates the real API's `"repeat-y"`; see this enum's own
-	 * documentation for how the clamped axis differs from the real API's. */
+	/** @brief Tiles along the vertical axis only -- the real API's `"repeat-y"`. */
 	RepeatY,
-	/** @brief Clamps (stretches the edge texels on) both axes -- approximates the real API's
-	 * `"no-repeat"`; see this enum's own documentation for how this differs from the real API's. */
+	/** @brief Draws the image once, nothing beyond it -- the real API's `"no-repeat"`. */
 	NoRepeat
 };
 
@@ -66,10 +55,9 @@ public:
 	/**
 	 * @brief Builds a pattern from a texture and a repetition mode.
 	 *
-	 * Sets `texture`'s wrap mode from `repetition` (`Texture2D::setRepeat`), so a texture shared
-	 * with another draw call (a `Sprite`, another pattern) has its wrap mode changed too --
-	 * `CanvasPattern` does not clone the texture, the same sharing `Canvas::drawImage` already
-	 * relies on for its own `std::shared_ptr<Texture2D>` argument.
+	 * Leaves `texture`'s wrap mode alone: tiling and clipping happen in the pattern's own shader
+	 * (`getShader`), so a texture shared with a `Sprite` or another pattern is unaffected. Needs a
+	 * live GL context, to build that shader.
 	 *
 	 * @param texture Image to tile; an empty or invalid pointer makes a fill/stroke drawn with this
 	 * pattern a no-op, matching `drawImage`'s own handling of one.
@@ -94,7 +82,7 @@ public:
 	/**
 	 * @brief Converts a point in the coordinate system this pattern is drawn in to the texture
 	 * coordinate that samples it -- one tile per `texture` dimension, wrapped per `repetition`
-	 * (via the texture's own `GL_REPEAT`/`GL_CLAMP_TO_EDGE` wrap mode, set at construction).
+	 * (by the pattern's shader, see `getShader`).
 	 *
 	 * @param point Point to convert, local space.
 	 * @return The matching texture coordinate; `(0, 0)` if `texture` is empty, invalid, or has a
@@ -102,9 +90,20 @@ public:
 	 */
 	Vec2 texCoordAt(const Vec2& point) const;
 
+	/**
+	 * @brief Gets the shader that tiles and clips the texture, with its repetition uniform set.
+	 *
+	 * Pass it as the custom shader of the draw that samples `getTexture()`. The uniform is written
+	 * on each call, so call it right before submitting.
+	 *
+	 * @return The pattern shader; empty if the texture is empty or invalid or the shader failed to build.
+	 */
+	std::shared_ptr<Shader> getShader() const;
+
 private:
 	std::shared_ptr<Texture2D> texture;
 	PatternRepetition repetition;
+	std::shared_ptr<Shader> shader;
 };
 
 } /* namespace gl2d */

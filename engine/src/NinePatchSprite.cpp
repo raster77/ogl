@@ -3,6 +3,7 @@
 #include "gl2d/RenderStates.hpp"
 #include "gl2d/RenderWindow.hpp"
 
+#include <algorithm>
 #include <array>
 
 namespace gl2d {
@@ -173,11 +174,29 @@ void NinePatchSprite::draw(RenderWindow& target, const RenderStates& states) con
 			Vec2 cellSize(destWidth[col], destHeight[row]);
 			Mat4 cellTransform = Mat4::translatedBy(transform, Vec2(destX[col], destY[row]));
 
-			Vec2 texCoordMin((static_cast<float>(textureRect.left) + srcX[col]) / textureWidth,
-					(static_cast<float>(textureRect.top) + srcY[row]) / textureHeight);
+			/* With linear filtering, a cell edge that lies exactly on a border boundary blends half a
+			 * texel of the neighboring cell in once the cell is scaled. Pull the internal edges in by half
+			 * a texel (never past the cell's middle) for a scaled cell; an unscaled one samples at texel
+			 * centers already and must stay exact. */
+			float insetLeft = 0.0f, insetRight = 0.0f, insetTop = 0.0f, insetBottom = 0.0f;
+			if (texture->isSmooth()) {
+				float insetX = std::min(0.5f, srcWidth[col] * 0.25f);
+				float insetY = std::min(0.5f, srcHeight[row] * 0.25f);
+				bool scaledX = destWidth[col] != srcWidth[col];
+				bool scaledY = destHeight[row] != srcHeight[row];
+				insetLeft = (col > 0 && scaledX) ? insetX : 0.0f;
+				insetRight = (col < 2 && scaledX) ? insetX : 0.0f;
+				insetTop = (row > 0 && scaledY) ? insetY : 0.0f;
+				insetBottom = (row < 2 && scaledY) ? insetY : 0.0f;
+			}
+
+			Vec2 texCoordMin((static_cast<float>(textureRect.left) + srcX[col] + insetLeft) / textureWidth,
+					(static_cast<float>(textureRect.top) + srcY[row] + insetTop) / textureHeight);
 			Vec2 texCoordMax(
-					(static_cast<float>(textureRect.left) + srcX[col] + srcWidth[col]) / textureWidth,
-					(static_cast<float>(textureRect.top) + srcY[row] + srcHeight[row]) / textureHeight);
+					(static_cast<float>(textureRect.left) + srcX[col] + srcWidth[col] - insetRight)
+							/ textureWidth,
+					(static_cast<float>(textureRect.top) + srcY[row] + srcHeight[row] - insetBottom)
+							/ textureHeight);
 
 			target.drawQuad(cellTransform, cellSize, color, texture, states.shader, states.blendMode,
 					texCoordMin, texCoordMax);

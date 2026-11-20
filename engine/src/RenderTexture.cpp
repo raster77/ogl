@@ -1,13 +1,17 @@
 #include "gl2d/RenderTexture.hpp"
 
+#include "gl2d/RenderWindow.hpp"
+
 #include <glad/gl.h>
 
 #include <iostream>
 
 namespace gl2d {
 
-RenderTexture::RenderTexture(uint32_t width, uint32_t height, Texture2D::Format format) :
-		rendererId(0), depthStencilRenderbuffer(0), width(width), height(height) {
+RenderTexture::RenderTexture(uint32_t width, uint32_t height, Texture2D::Format format,
+		bool withStencil) :
+		owner(RenderWindow::getContextWindow()), rendererId(0), depthStencilRenderbuffer(0),
+		width(width), height(height) {
 	texture = std::make_shared<Texture2D>(width, height, format);
 	if (!texture->isValid()) {
 		std::cerr << "[gl2d] render texture failed: underlying texture allocation failed" << std::endl;
@@ -35,13 +39,15 @@ RenderTexture::RenderTexture(uint32_t width, uint32_t height, Texture2D::Format 
 	 * documentation), but GL_DEPTH24_STENCIL8 is the broadly-supported combined format, where a
 	 * stencil-only GL_STENCIL_INDEX8 renderbuffer's support is less consistent across GL 3.3 core
 	 * drivers. Depth stays untouched because GL_DEPTH_TEST is never enabled anywhere in this engine. */
-	glGenRenderbuffers(1, &depthStencilRenderbuffer);
-	glBindRenderbuffer(GL_RENDERBUFFER, depthStencilRenderbuffer);
-	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, static_cast<int>(width),
-			static_cast<int>(height));
-	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER,
-			depthStencilRenderbuffer);
-	glBindRenderbuffer(GL_RENDERBUFFER, 0);
+	if (withStencil) {
+		glGenRenderbuffers(1, &depthStencilRenderbuffer);
+		glBindRenderbuffer(GL_RENDERBUFFER, depthStencilRenderbuffer);
+		glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, static_cast<int>(width),
+				static_cast<int>(height));
+		glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER,
+				depthStencilRenderbuffer);
+		glBindRenderbuffer(GL_RENDERBUFFER, 0);
+	}
 
 	GLenum drawBuffer = GL_COLOR_ATTACHMENT0;
 	glDrawBuffers(1, &drawBuffer);
@@ -57,6 +63,25 @@ RenderTexture::RenderTexture(uint32_t width, uint32_t height, Texture2D::Format 
 		return;
 	}
 
+	/* A fresh renderbuffer's contents are undefined, and Canvas's single-coverage strokes assume every
+	 * pixel of an unclipped target holds stencil 0 -- so zero it here rather than trust a clear()
+	 * having run first. The scissor and the stencil write mask are the caller's: lifted for the clear,
+	 * then put back. */
+	if (withStencil) {
+		GLboolean scissorWasEnabled = glIsEnabled(GL_SCISSOR_TEST);
+		GLint previousStencilMask = 0xFF;
+		glGetIntegerv(GL_STENCIL_WRITEMASK, &previousStencilMask);
+
+		glDisable(GL_SCISSOR_TEST);
+		glStencilMask(0xFF);
+		glClearStencil(0);
+		glClear(GL_STENCIL_BUFFER_BIT);
+		glStencilMask(static_cast<GLuint>(previousStencilMask));
+		if (scissorWasEnabled) {
+			glEnable(GL_SCISSOR_TEST);
+		}
+	}
+
 	glBindFramebuffer(GL_FRAMEBUFFER, static_cast<uint32_t>(previousFramebuffer));
 
 	Vec2 size(static_cast<float>(width), static_cast<float>(height));
@@ -65,8 +90,25 @@ RenderTexture::RenderTexture(uint32_t width, uint32_t height, Texture2D::Format 
 }
 
 RenderTexture::~RenderTexture() {
+	/* A window destroyed before this target took its context -- and every GL object in it -- along. */
+	RenderWindow* window = RenderWindow::findLiveWindow(owner);
+	if (!window) {
+		return;
+	}
+
+	/* Makes the window's context current and moves it off this target if it is the active one. Must run
+	 * before the deletes below, which would otherwise leave activeRenderView pointing at `view`. */
+	RenderWindow* previousContextWindow = RenderWindow::getContextWindow();
+	window->releaseRenderTarget(*this);
+
 	glDeleteRenderbuffers(1, &depthStencilRenderbuffer);
 	glDeleteFramebuffers(1, &rendererId);
+
+	/* The caller may be mid-frame on another window, whose next batched draw assumes its own context
+	 * is still the current one. */
+	if (previousContextWindow && previousContextWindow != window) {
+		previousContextWindow->makeContextCurrent();
+	}
 }
 
 bool RenderTexture::isValid() const {

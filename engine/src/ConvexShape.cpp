@@ -78,10 +78,16 @@ std::vector<Vertex> buildOutlineVertices(const std::vector<Vec2>& points, float 
 		}
 
 		/* Mitre the two edge normals into one: at a sharp enough convex corner the two nearly
-		 * cancel out, which would blow the 1/factor term up towards infinity, so fall back to just
-		 * n1 (a small bevel instead of an infinite spike) rather than emit NaN/Inf geometry. */
+		 * cancel out, which would blow the 1/factor term up towards infinity. The mitre's length
+		 * (in thicknesses) is `sqrt(2 / factor)`, so past MITER_LIMIT fall back to just n1 (a small
+		 * bevel instead of a spike, and never NaN/Inf geometry). The same 10 as the canvas API's
+		 * default miterLimit. */
+		static constexpr float MITER_LIMIT = 10.0f;
 		float factor = 1.0f + (n1.x * n2.x + n1.y * n2.y);
-		Vec2 normal = (std::abs(factor) > 1e-4f) ? (n1 + n2) * (1.0f / factor) : n1;
+		Vec2 normal = n1;
+		if (factor > 0.0f && 2.0f / factor <= MITER_LIMIT * MITER_LIMIT) {
+			normal = (n1 + n2) * (1.0f / factor);
+		}
 
 		ring[i * 2 + 0] = Vertex(current, color);
 		ring[i * 2 + 1] = Vertex(current + normal * thickness, color);

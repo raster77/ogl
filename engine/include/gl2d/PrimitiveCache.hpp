@@ -66,6 +66,9 @@ public:
 private:
 	friend class RenderWindow;
 
+	/* Context (RenderWindow::contextId) the VAO/VBO below were created in; VAOs are per-context. */
+	uint64_t contextId = 0;
+
 	std::shared_ptr<VertexArray> vertexArray;
 	std::shared_ptr<VertexBuffer> vertexBuffer;
 	uint32_t vertexCapacity = 0;

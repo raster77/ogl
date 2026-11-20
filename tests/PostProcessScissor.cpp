@@ -30,18 +30,22 @@ int main() {
 		return 77;
 	}
 
-	/* --- clear() is clipped by the scissor test, and the same rect (0,0,200,30) is reinterpreted
-	 * against each target's own height as the active render target changes. ---*/
+	/* --- a draw is clipped by the scissor test (clear() is not: it lifts the scissor on purpose), and
+	 * the same rect (0,0,200,30) is reinterpreted against each target's own height as the active
+	 * render target changes. ---*/
 	std::printf("Scissor reinterpreted against each target's own height:\n");
+
+	gl2d::RectangleShape cover(gl2d::Vec2(200.0f, 200.0f));
+	cover.setColor(gl2d::Color::WHITE);
 
 	window.resetScissor();
 	window.clear(gl2d::Color::BLACK);
 	window.setScissor(gl2d::IntRect(0, 0, 200, 30));
-	window.clear(gl2d::Color::WHITE);
-	window.setView(window.getView()); /* forces the flush; no-op here since clear() doesn't batch */
+	window.draw(cover);
+	window.setView(window.getView()); /* forces the flush of the batched quad */
 	glFinish();
 
-	expect("window (h=200): inside the scissor rect is cleared", 100, 10, 200, 255, 255, 255);
+	expect("window (h=200): inside the scissor rect is drawn", 100, 10, 200, 255, 255, 255);
 	expect("window (h=200): outside the scissor rect is untouched", 100, 150, 200, 0, 0, 0);
 
 	gl2d::RenderTexture target(200, 100);
@@ -50,25 +54,34 @@ int main() {
 	window.resetScissor();
 	window.clear(target, gl2d::Color::BLACK);
 	window.setScissor(gl2d::IntRect(0, 0, 200, 30)); /* the exact same rect as above */
-	window.clear(target, gl2d::Color::WHITE);
+	window.draw(cover);
+	window.setView(target.getView());
 	glFinish();
 
 	/* If the Y-flip used the window's height (200) instead of this target's (100) -- e.g. a stale or
 	 * cached value -- glScissor would receive y = 200 - 30 = 170, entirely outside a 100-tall
 	 * framebuffer: nothing would pass the scissor test, and "inside" would incorrectly stay black. */
-	expect("100-tall target: inside the scissor rect is cleared", 100, 10, 100, 255, 255, 255);
+	expect("100-tall target: inside the scissor rect is drawn", 100, 10, 100, 255, 255, 255);
 	expect("100-tall target: outside the scissor rect is untouched", 100, 70, 100, 0, 0, 0);
 
 	window.setRenderTarget();
 	window.resetScissor();
 	window.clear(gl2d::Color::BLACK);
 	window.setScissor(gl2d::IntRect(0, 0, 200, 30));
-	window.clear(gl2d::Color::WHITE);
+	window.draw(cover);
 	window.setView(window.getView());
 	glFinish();
 
-	expect("back on the window (h=200): inside is cleared again", 100, 10, 200, 255, 255, 255);
+	expect("back on the window (h=200): inside is drawn again", 100, 10, 200, 255, 255, 255);
 	expect("back on the window (h=200): outside is untouched again", 100, 150, 200, 0, 0, 0);
+
+	/* clear() lifts the scissor for its own duration: a leftover rectangle must not leave most of the
+	 * target holding the previous frame. */
+	window.setScissor(gl2d::IntRect(0, 0, 200, 30));
+	window.clear(gl2d::Color::BLACK);
+	glFinish();
+	expect("clear() ignores the scissor: outside is cleared too", 100, 150, 200, 0, 0, 0);
+	window.resetScissor();
 
 	/* --- a negative width/height is clamped rather than passed to glScissor, which would otherwise
 	 * raise GL_INVALID_VALUE and leave it in the queue for an unrelated later check to pick up. ---*/

@@ -17,6 +17,11 @@ CanvasGradient::CanvasGradient(float x0, float y0, float r0, float x1, float y1,
 }
 
 void CanvasGradient::addColorStop(float offset, const Color& color) {
+	/* A non-finite offset would break the sorted order upper_bound relies on; the real API throws. */
+	if (!std::isfinite(offset)) {
+		return;
+	}
+
 	float clamped = std::clamp(offset, 0.0f, 1.0f);
 	auto insertionPoint = std::upper_bound(stops.begin(), stops.end(), clamped,
 			[](float value, const Stop& stop) { return value < stop.offset; });
@@ -47,6 +52,19 @@ Color CanvasGradient::colorAt(float t) const {
 	}
 
 	return stops.back().color;
+}
+
+bool CanvasGradient::canBeTranslucent() const {
+	if (radial || stops.empty()) {
+		return true;
+	}
+
+	for (const Stop& stop : stops) {
+		if (stop.color.a < 255) {
+			return true;
+		}
+	}
+	return false;
 }
 
 Color CanvasGradient::sample(const Vec2& point) const {

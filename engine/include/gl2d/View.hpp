@@ -110,10 +110,13 @@ public:
 	/**
 	 * @brief Builds the combined view-projection matrix for this view.
 	 *
+	 * Cached behind a dirty flag set by the center, size and rotation setters, so the cos/sin and
+	 * the two 4x4 products run once per change rather than once per flush.
+	 *
 	 * @return The matrix mapping world coordinates to clip space, or the identity matrix if the
-	 * view's size has a zero component.
+	 * view's size has a zero component. The reference stays valid until the view changes or dies.
 	 */
-	Mat4 getViewProjectionMatrix() const;
+	const Mat4& getViewProjectionMatrix() const;
 
 	/**
 	 * @brief Builds the inverse of `getViewProjectionMatrix`, mapping clip space back to world space.
@@ -131,6 +134,10 @@ private:
 	float rotation;
 	Vec2 viewportPosition;
 	Vec2 viewportSize;
+
+	/* Cache of getViewProjectionMatrix; the viewport does not enter it. */
+	mutable Mat4 viewProjection;
+	mutable bool viewProjectionDirty;
 };
 
 } /* namespace gl2d */

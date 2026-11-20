@@ -21,8 +21,8 @@ void PostProcessChain::ensurePingPongTargets() {
 		return;
 	}
 
-	pingPongTargets[0] = std::make_unique<RenderTexture>(width, height);
-	pingPongTargets[1] = std::make_unique<RenderTexture>(width, height);
+	pingPongTargets[0] = std::make_unique<RenderTexture>(width, height, Texture2D::Format::RGBA, false);
+	pingPongTargets[1] = std::make_unique<RenderTexture>(width, height, Texture2D::Format::RGBA, false);
 }
 
 void PostProcessChain::addEffect(const std::shared_ptr<PostProcessEffect>& effect) {
@@ -75,10 +75,8 @@ void PostProcessChain::resize(uint32_t newWidth, uint32_t newHeight) {
 
 	/* ...and then back to the window, *before* the old sceneTarget is freed on the next line: without
 	 * it, RenderWindow::activeRenderView would point into a destroyed RenderTexture until the
-	 * setRenderTarget below re-establishes the new one. Harmless today only because the flush above
-	 * leaves the batch empty, so setView's flushQuadBatch returns without dereferencing it -- an
-	 * invariant nothing states and any future unconditional flush (or an effect added in this window)
-	 * would break. */
+	 * setRenderTarget below re-establishes the new one. ~RenderTexture now detaches itself from the
+	 * window too; this stays so the old target is drained at a point chosen here. */
 	window.setRenderTarget();
 
 	sceneTarget = std::make_unique<RenderTexture>(width, height);
@@ -96,8 +94,8 @@ void PostProcessChain::resize(uint32_t newWidth, uint32_t newHeight) {
 	/* Only recreated if they had already been allocated -- a chain with no effect yet must stay as
 	 * cheap after a resize as it was before one. */
 	if (pingPongTargets[0]) {
-		pingPongTargets[0] = std::make_unique<RenderTexture>(width, height);
-		pingPongTargets[1] = std::make_unique<RenderTexture>(width, height);
+		pingPongTargets[0] = std::make_unique<RenderTexture>(width, height, Texture2D::Format::RGBA, false);
+		pingPongTargets[1] = std::make_unique<RenderTexture>(width, height, Texture2D::Format::RGBA, false);
 	}
 }
 
@@ -137,9 +135,10 @@ void PostProcessChain::display() {
 		 * catching it -- that only checks sceneTarget. Skipping the effect here, leaving source
 		 * unchanged, is what window.display(destination) below would otherwise assert on in debug (the
 		 * target switch failing to move activeRenderView to a target that was never bound) or, in
-		 * release, silently push the batch into whatever target was active before. */
+		 * release, silently push the batch into whatever target was active before. The index is left
+		 * alone: nothing was written, so `source` still sits in the other target, and flipping would
+		 * make the next effect write into the very texture it reads. */
 		if (!pingPongTargets[destinationIndex] || !pingPongTargets[destinationIndex]->isValid()) {
-			destinationIndex = 1 - destinationIndex;
 			continue;
 		}
 

@@ -99,6 +99,11 @@ bool Shader::isValid() const {
 }
 
 void Shader::bind() const {
+	/* A program that failed to link cannot be made current (GL_INVALID_OPERATION), and 0 is no program. */
+	if (!valid) {
+		return;
+	}
+
 	glUseProgram(rendererId);
 }
 
@@ -106,11 +111,11 @@ void Shader::unbind() const {
 	glUseProgram(0);
 }
 
-int Shader::getUniformLocation(const std::string& name) {
+int Shader::getUniformLocation(std::string_view name) {
 	auto cachedLocation = uniformLocationCache.find(name);
 	if (cachedLocation == uniformLocationCache.end()) {
-		cachedLocation = uniformLocationCache.emplace(name,
-				CachedUniform{glGetUniformLocation(rendererId, name.c_str()), false}).first;
+		cachedLocation = uniformLocationCache.emplace(std::string(name),
+				CachedUniform{glGetUniformLocation(rendererId, std::string(name).c_str()), false}).first;
 	}
 
 	if (cachedLocation->second.location == -1 && !cachedLocation->second.missReported) {
@@ -126,51 +131,84 @@ int Shader::getUniformLocation(const std::string& name) {
 	return cachedLocation->second.location;
 }
 
-/* Every setter binds first: glUniform* writes into the program that is currently bound, not into
- * rendererId, so a setter called on an unbound Shader would silently modify another program. */
-void Shader::setInt(const std::string& name, int value) {
+/* Every setter is a no-op on an invalid shader (no program to write into), and binds first
+ * otherwise: glUniform* writes into the program that is currently bound, not into rendererId, so a
+ * setter called on an unbound Shader would silently modify another program. */
+void Shader::setInt(std::string_view name, int value) {
+	if (!valid) {
+		return;
+	}
+
 	bind();
 	glUniform1i(getUniformLocation(name), value);
 }
 
-void Shader::setIntArray(const std::string& name, const int* values, uint32_t count) {
+void Shader::setIntArray(std::string_view name, const int* values, uint32_t count) {
+	if (!valid) {
+		return;
+	}
+
 	bind();
 	glUniform1iv(getUniformLocation(name), static_cast<int>(count), values);
 }
 
-void Shader::setFloat(const std::string& name, float value) {
+void Shader::setFloat(std::string_view name, float value) {
+	if (!valid) {
+		return;
+	}
+
 	bind();
 	glUniform1f(getUniformLocation(name), value);
 }
 
-void Shader::setFloat2(const std::string& name, const Vec2& value) {
+void Shader::setFloat2(std::string_view name, const Vec2& value) {
+	if (!valid) {
+		return;
+	}
+
 	bind();
 	glUniform2f(getUniformLocation(name), value.x, value.y);
 }
 
-void Shader::setFloat3(const std::string& name, const Vec3& value) {
+void Shader::setFloat3(std::string_view name, const Vec3& value) {
+	if (!valid) {
+		return;
+	}
+
 	bind();
 	glUniform3f(getUniformLocation(name), value.x, value.y, value.z);
 }
 
-void Shader::setFloat4(const std::string& name, const Vec4& value) {
+void Shader::setFloat4(std::string_view name, const Vec4& value) {
+	if (!valid) {
+		return;
+	}
+
 	bind();
 	glUniform4f(getUniformLocation(name), value.x, value.y, value.z, value.w);
 }
 
-void Shader::setMat4(const std::string& name, const Mat4& matrix) {
+void Shader::setMat4(std::string_view name, const Mat4& matrix) {
+	if (!valid) {
+		return;
+	}
+
 	bind();
 	glUniformMatrix4fv(getUniformLocation(name), 1, GL_FALSE, matrix.getData());
 }
 
-bool Shader::hasUniform(const std::string& name) {
+bool Shader::hasUniform(std::string_view name) {
+	if (!valid) {
+		return false;
+	}
+
 	auto cachedLocation = uniformLocationCache.find(name);
 	if (cachedLocation == uniformLocationCache.end()) {
 		/* missReported stays false on purpose: this probe answers its caller, it does not consume the
 		 * one "uniform not found" getUniformLocation owes a later setXxx on this same name (see
 		 * hasUniform's documentation in Shader.hpp). */
-		cachedLocation = uniformLocationCache.emplace(name,
-				CachedUniform{glGetUniformLocation(rendererId, name.c_str()), false}).first;
+		cachedLocation = uniformLocationCache.emplace(std::string(name),
+				CachedUniform{glGetUniformLocation(rendererId, std::string(name).c_str()), false}).first;
 	}
 
 	return cachedLocation->second.location != -1;

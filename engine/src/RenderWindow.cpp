@@ -3,14 +3,14 @@
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
 
+#include "PreciseSleep.hpp"
+
 #include <algorithm>
 #include <cassert>
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <iostream>
 #include <limits>
-#include <thread>
 
 namespace gl2d {
 
@@ -18,6 +18,7 @@ int RenderWindow::windowCount = 0;
 bool RenderWindow::glfwInitialized = false;
 const RenderWindow* RenderWindow::currentContextWindow = nullptr;
 std::vector<RenderWindow*> RenderWindow::liveWindows;
+uint64_t RenderWindow::nextContextId = 1;
 
 WindowProps::WindowProps(const std::string& title, int width, int height, uint32_t maxQuads,
 		bool fullscreen) :
@@ -36,6 +37,10 @@ static void writeVertexColor(uint8_t (&destination)[4], const Color& color) {
 	destination[2] = color.b;
 	destination[3] = color.a;
 }
+
+/* Built once: the literal is 16 characters, past the small-string buffer, so passing it straight to
+ * setMat4(const std::string&) allocated on the heap at every flush and every immediate draw. */
+static const std::string VIEW_PROJECTION_UNIFORM = "u_ViewProjection";
 
 View RenderWindow::viewForSize(int width, int height) {
 	Vec2 size(static_cast<float>(width), static_cast<float>(height));
@@ -230,6 +235,10 @@ void RenderWindow::framebufferSizeCallback(GLFWwindow* nativeWindow, int width, 
 	if (window) {
 		window->makeContextCurrent();
 
+		/* setFullscreen runs this by hand when GLFW has not delivered it yet; GLFW's own call then
+		 * arrives for a size already applied, and must not raise a second Resized. */
+		bool sizeChanged = width != window->framebufferWidth || height != window->framebufferHeight;
+
 		window->framebufferWidth = width;
 		window->framebufferHeight = height;
 
@@ -250,7 +259,9 @@ void RenderWindow::framebufferSizeCallback(GLFWwindow* nativeWindow, int width, 
 			window->bindRenderTarget(0, width, height, &window->currentView);
 		}
 
-		window->eventQueue.push(Event(Event::Resized{ width, height }));
+		if (sizeChanged) {
+			window->enqueueEvent(Event(Event::Resized{ width, height }));
+		}
 	}
 }
 
@@ -259,7 +270,7 @@ void RenderWindow::windowCloseCallback(GLFWwindow* nativeWindow) {
 
 	RenderWindow* window = static_cast<RenderWindow*>(glfwGetWindowUserPointer(nativeWindow));
 	if (window) {
-		window->eventQueue.push(Event(Event::Closed{}));
+		window->enqueueEvent(Event(Event::Closed{}));
 	}
 }
 
@@ -270,9 +281,9 @@ void RenderWindow::windowFocusCallback(GLFWwindow* nativeWindow, int focused) {
 	}
 
 	if (focused) {
-		window->eventQueue.push(Event(Event::FocusGained{}));
+		window->enqueueEvent(Event(Event::FocusGained{}));
 	} else {
-		window->eventQueue.push(Event(Event::FocusLost{}));
+		window->enqueueEvent(Event(Event::FocusLost{}));
 	}
 }
 
@@ -292,18 +303,19 @@ void RenderWindow::keyCallback(GLFWwindow* nativeWindow, int key, int /* scancod
 	bool system = (mods & GLFW_MOD_SUPER) != 0;
 
 	if (action == GLFW_RELEASE) {
-		window->eventQueue.push(Event(Event::KeyReleased{ code, scancode, alt, control, shift, system }));
+		window->enqueueEvent(Event(Event::KeyReleased{ code, scancode, alt, control, shift, system }));
 	} else {
 		/* GLFW_PRESS and GLFW_REPEAT both surface as KeyPressed, matching GLFW's default
-		 * key-repeat-enabled behaviour. */
-		window->eventQueue.push(Event(Event::KeyPressed{ code, scancode, alt, control, shift, system }));
+		 * key-repeat-enabled behaviour; `repeat` tells them apart. */
+		window->enqueueEvent(Event(Event::KeyPressed{ code, scancode, alt, control, shift, system,
+				action == GLFW_REPEAT }));
 	}
 }
 
 void RenderWindow::charCallback(GLFWwindow* nativeWindow, unsigned int codepoint) {
 	RenderWindow* window = static_cast<RenderWindow*>(glfwGetWindowUserPointer(nativeWindow));
 	if (window) {
-		window->eventQueue.push(Event(Event::TextEntered{ static_cast<char32_t>(codepoint) }));
+		window->enqueueEvent(Event(Event::TextEntered{ static_cast<char32_t>(codepoint) }));
 	}
 }
 
@@ -320,9 +332,9 @@ void RenderWindow::mouseButtonCallback(GLFWwindow* nativeWindow, int button, int
 	Vec2 position = windowToFramebufferPosition(nativeWindow, x, y);
 
 	if (action == GLFW_PRESS) {
-		window->eventQueue.push(Event(Event::MouseButtonPressed{ mappedButton, position }));
+		window->enqueueEvent(Event(Event::MouseButtonPressed{ mappedButton, position }));
 	} else if (action == GLFW_RELEASE) {
-		window->eventQueue.push(Event(Event::MouseButtonReleased{ mappedButton, position }));
+		window->enqueueEvent(Event(Event::MouseButtonReleased{ mappedButton, position }));
 	}
 }
 
@@ -330,7 +342,7 @@ void RenderWindow::cursorPosCallback(GLFWwindow* nativeWindow, double xpos, doub
 	RenderWindow* window = static_cast<RenderWindow*>(glfwGetWindowUserPointer(nativeWindow));
 	if (window) {
 		Vec2 position = windowToFramebufferPosition(nativeWindow, xpos, ypos);
-		window->eventQueue.push(Event(Event::MouseMoved{ position }));
+		window->enqueueEvent(Event(Event::MouseMoved{ position }));
 	}
 }
 
@@ -345,7 +357,7 @@ void RenderWindow::scrollCallback(GLFWwindow* nativeWindow, double xoffset, doub
 	glfwGetCursorPos(nativeWindow, &x, &y);
 	Vec2 position = windowToFramebufferPosition(nativeWindow, x, y);
 
-	window->eventQueue.push(Event(Event::MouseWheelScrolled{
+	window->enqueueEvent(Event(Event::MouseWheelScrolled{
 			static_cast<float>(xoffset), static_cast<float>(yoffset), position }));
 }
 
@@ -356,9 +368,9 @@ void RenderWindow::cursorEnterCallback(GLFWwindow* nativeWindow, int entered) {
 	}
 
 	if (entered) {
-		window->eventQueue.push(Event(Event::MouseEntered{}));
+		window->enqueueEvent(Event(Event::MouseEntered{}));
 	} else {
-		window->eventQueue.push(Event(Event::MouseLeft{}));
+		window->enqueueEvent(Event(Event::MouseLeft{}));
 	}
 }
 
@@ -379,9 +391,9 @@ void RenderWindow::joystickCallback(int jid, int event) {
 	unsigned int id = static_cast<unsigned int>(jid);
 	for (RenderWindow* window : liveWindows) {
 		if (event == GLFW_CONNECTED) {
-			window->eventQueue.push(Event(Event::GamepadConnected{id}));
+			window->enqueueEvent(Event(Event::GamepadConnected{id}));
 		} else if (event == GLFW_DISCONNECTED) {
-			window->eventQueue.push(Event(Event::GamepadDisconnected{id}));
+			window->enqueueEvent(Event(Event::GamepadDisconnected{id}));
 		}
 	}
 }
@@ -486,24 +498,29 @@ in vec2 v_TexCoord;
 flat in int v_TexIndex;
 
 uniform sampler2D u_Textures[8];
+uniform float u_PremultiplyTexels;
 
 void main()
 {
-	vec4 texColor = v_Color;
+	vec4 texel = vec4(1.0);
 
 	switch (v_TexIndex)
 	{
-		case 0: texColor *= texture(u_Textures[0], v_TexCoord); break;
-		case 1: texColor *= texture(u_Textures[1], v_TexCoord); break;
-		case 2: texColor *= texture(u_Textures[2], v_TexCoord); break;
-		case 3: texColor *= texture(u_Textures[3], v_TexCoord); break;
-		case 4: texColor *= texture(u_Textures[4], v_TexCoord); break;
-		case 5: texColor *= texture(u_Textures[5], v_TexCoord); break;
-		case 6: texColor *= texture(u_Textures[6], v_TexCoord); break;
-		case 7: texColor *= texture(u_Textures[7], v_TexCoord); break;
+		case 0: texel = texture(u_Textures[0], v_TexCoord); break;
+		case 1: texel = texture(u_Textures[1], v_TexCoord); break;
+		case 2: texel = texture(u_Textures[2], v_TexCoord); break;
+		case 3: texel = texture(u_Textures[3], v_TexCoord); break;
+		case 4: texel = texture(u_Textures[4], v_TexCoord); break;
+		case 5: texel = texture(u_Textures[5], v_TexCoord); break;
+		case 6: texel = texture(u_Textures[6], v_TexCoord); break;
+		case 7: texel = texture(u_Textures[7], v_TexCoord); break;
 	}
 
-	o_Color = texColor;
+	/* A premultiplied-source blend mode needs the texel's own alpha folded into its RGB; the vertex
+	 * color arrives already premultiplied by the caller. */
+	texel.rgb *= mix(1.0, texel.a, u_PremultiplyTexels);
+
+	o_Color = v_Color * texel;
 }
 )";
 
@@ -639,6 +656,7 @@ bool RenderWindow::create(const WindowProps& props) {
 
 	setVSync(vSync);
 
+	contextId = nextContextId++;
 	liveWindows.push_back(this);
 
 	return true;
@@ -675,6 +693,106 @@ void RenderWindow::makeContextCurrent() const {
 
 	glfwMakeContextCurrent(nativeWindow);
 	currentContextWindow = this;
+}
+
+RenderWindow* RenderWindow::findLiveWindow(const RenderWindow* candidate) {
+	for (RenderWindow* window : liveWindows) {
+		if (window == candidate) {
+			return window;
+		}
+	}
+
+	return nullptr;
+}
+
+RenderWindow* RenderWindow::getContextWindow() {
+	return findLiveWindow(currentContextWindow);
+}
+
+void RenderWindow::releaseRenderTarget(const RenderTexture& target) {
+	makeContextCurrent();
+
+	if (activeRenderView == &target.view) {
+		/* Flushes what was batched for the target while it still exists, then rebinds the window. */
+		if (isValid()) {
+			setRenderTarget();
+		} else {
+			activeRenderView = &currentView;
+			activeFramebufferId = 0;
+		}
+	}
+
+	/* bindRenderTarget only toggles the stencil test; the id itself must be forgotten, or GL handing
+	 * the same name to the next framebuffer would make it inherit a mask it never built. */
+	if (target.rendererId != 0 && clipMaskFramebuffer == target.rendererId) {
+		clipMaskFramebuffer.reset();
+	}
+}
+
+void RenderWindow::enqueueEvent(const Event& event) {
+	if (event.is<Event::MouseMoved>() && !eventQueue.empty()
+			&& eventQueue.back().is<Event::MouseMoved>()) {
+		eventQueue.back() = event;
+		return;
+	}
+
+	/* Releases are never dropped: the press they pair with is already in the queue (or was consumed),
+	 * and losing the release leaves a caller tracking held keys/buttons stuck on. They are bounded by
+	 * the user's own release rate, not by key-repeat or mouse traffic. */
+	bool isRelease = event.is<Event::KeyReleased>() || event.is<Event::MouseButtonReleased>();
+	if (eventQueue.size() >= MAX_QUEUED_EVENTS && !event.is<Event::Closed>() && !isRelease) {
+		return;
+	}
+
+	eventQueue.push(event);
+}
+
+void RenderWindow::claimPrimitiveCache(PrimitiveCache& cache) {
+	if (cache.contextId == contextId) {
+		return;
+	}
+
+	if (cache.vertexArray || cache.vertexBuffer) {
+		RenderWindow* previousOwner = nullptr;
+		for (RenderWindow* window : liveWindows) {
+			if (window->contextId == cache.contextId) {
+				previousOwner = window;
+				break;
+			}
+		}
+
+		if (previousOwner) {
+			/* Deleting a GL name acts on the current context, so the old objects go while their own
+			 * context is the one current. */
+			previousOwner->makeContextCurrent();
+			cache.vertexArray.reset();
+			cache.vertexBuffer.reset();
+			makeContextCurrent();
+		} else {
+			/* The owning context is gone and took the objects with it. Running their destructors here
+			 * would delete those names in *this* context, which may use them for something else, so
+			 * the wrappers are deliberately abandoned: a few bytes of CPU memory, no GL object. */
+			new std::shared_ptr<VertexArray>(std::move(cache.vertexArray));
+			new std::shared_ptr<VertexBuffer>(std::move(cache.vertexBuffer));
+		}
+	}
+
+	cache.vertexArray.reset();
+	cache.vertexBuffer.reset();
+	cache.vertexCapacity = 0;
+	cache.hasData = false;
+	cache.contextId = contextId;
+}
+
+float RenderWindow::pixelsToWorld(float pixels) const {
+	Vec2 size = activeRenderView->getSize();
+	float viewportWidth = activeRenderView->getViewportSize().x * static_cast<float>(activeRenderTargetWidth);
+	float viewportHeight = activeRenderView->getViewportSize().y * static_cast<float>(activeRenderTargetHeight);
+	if (viewportWidth <= 0.0f || viewportHeight <= 0.0f) {
+		return 0.0f;
+	}
+
+	return pixels * std::max(std::abs(size.x) / viewportWidth, std::abs(size.y) / viewportHeight);
 }
 
 BufferLayout RenderWindow::vertex2DLayout() {
@@ -856,6 +974,19 @@ void RenderWindow::setFullscreen(bool fullscreenEnabled) {
 	}
 
 	fullscreen = fullscreenEnabled;
+
+	/* The framebuffer callback normally ran during the call above, but GLFW does not promise it has
+	 * by the time glfwSetWindowMonitor returns (the constructor's fullscreen path relies on the same
+	 * doubt). If the size is still the old one, run the callback's own logic now, so getWidth() and
+	 * getHeight() -- and the default view, viewport and scissor derived from them -- are right for a
+	 * draw issued before the next pollEvent. Skipped when already up to date, which avoids a second
+	 * Resized event. */
+	int newFramebufferWidth = 0;
+	int newFramebufferHeight = 0;
+	glfwGetFramebufferSize(nativeWindow, &newFramebufferWidth, &newFramebufferHeight);
+	if (newFramebufferWidth != framebufferWidth || newFramebufferHeight != framebufferHeight) {
+		framebufferSizeCallback(nativeWindow, newFramebufferWidth, newFramebufferHeight);
+	}
 
 	/* glfwSetWindowMonitor can drop the swap interval when it changes the window's monitor/refresh
 	 * rate (observed on Windows); reapplying keeps setVSync's contract intact across the switch. */
@@ -1201,7 +1332,10 @@ void RenderWindow::clear(const Color& color) {
 
 	makeContextCurrent();
 	bindRenderTarget(0, getWidth(), getHeight(), &currentView);
+	clearBoundTarget(color);
+}
 
+void RenderWindow::clearBoundTarget(const Color& color) {
 	Vec4 clearColor = color.toVec4();
 	glClearColor(clearColor.x, clearColor.y, clearColor.z, clearColor.w);
 	glClearStencil(0);
@@ -1209,7 +1343,13 @@ void RenderWindow::clear(const Color& color) {
 	 * mask has been built, so without restoring it here first, GL_STENCIL_BUFFER_BIT below would be a
 	 * silent no-op from the first Canvas::clip() of the application onward. */
 	glStencilMask(0xFF);
+
+	/* glClear is subject to the scissor test too: bindRenderTarget just re-applied it, so a rectangle
+	 * left by an unrestored Canvas::clip() or a forgotten setScissor would erase only that region and
+	 * leave the previous frame's pixels everywhere else. A clear wipes the whole target. */
+	glDisable(GL_SCISSOR_TEST);
 	glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+	applyScissor();
 
 	/* Disables the exact-shape clip *test*, independent of the buffer clear just above: leaving a
 	 * stale GL_STENCIL_TEST (from an active Canvas::clip() at the end of the previous frame, or one
@@ -1235,21 +1375,7 @@ void RenderWindow::clear(RenderTexture& target, const Color& color) {
 	makeContextCurrent();
 	bindRenderTarget(target.getRendererId(), static_cast<int>(target.getWidth()),
 			static_cast<int>(target.getHeight()), &target.view);
-
-	Vec4 clearColor = color.toVec4();
-	glClearColor(clearColor.x, clearColor.y, clearColor.z, clearColor.w);
-	glClearStencil(0);
-	/* See clear(const Color&)'s note on why the write mask must be restored before this clear. */
-	glStencilMask(0xFF);
-	glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-
-	/* See clear(const Color&)'s note on why this must run even though the buffer was just wiped. */
-	glDisable(GL_STENCIL_TEST);
-	if (clipMaskFramebuffer == activeFramebufferId) {
-		clipMaskFramebuffer.reset();
-	}
-
-	startQuadBatch();
+	clearBoundTarget(color);
 }
 
 void RenderWindow::beginClipMaskBuild() {
@@ -1305,6 +1431,7 @@ void RenderWindow::endClipMaskBuild(int depth) {
 	/* Remembered so bindRenderTarget can suspend the test on any other target and resume it on this
 	 * one: the mask only exists in this framebuffer's stencil buffer. */
 	clipMaskFramebuffer = activeFramebufferId;
+	clipMaskDepth = depth;
 
 	/* glStencilFunc's comparison reads as "ref `func` stencil", the opposite order the "depth
 	 * `>=` stencil" name GL_GEQUAL suggests -- GL_LEQUAL (ref <= stencil) is the one that actually
@@ -1355,7 +1482,7 @@ void RenderWindow::display() {
 		double frameDuration = 1.0 / static_cast<double>(framerateLimit);
 		double remaining = frameDuration - (glfwGetTime() - lastFrameTime);
 		if (remaining > 0.0) {
-			std::this_thread::sleep_for(std::chrono::duration<double>(remaining));
+			sleepPrecisely(remaining);
 		}
 	}
 
@@ -1431,20 +1558,27 @@ std::optional<Event> RenderWindow::pollEvent() {
 	return event;
 }
 
-void RenderWindow::bindDefaultShader() {
+void RenderWindow::bindDefaultShader(const BlendMode& blendMode) {
 	/* setMat4 binds the shader itself (see the note on Shader's setters in Shader.hpp), so an
 	 * explicit bind() here would just be a redundant glUseProgram. */
-	shader->setMat4("u_ViewProjection", activeRenderView->getViewProjectionMatrix());
+	shader->setMat4(VIEW_PROJECTION_UNIFORM, activeRenderView->getViewProjectionMatrix());
+	shader->setFloat("u_PremultiplyTexels", blendMode.premultiplyTexels ? 1.0f : 0.0f);
 }
 
 void RenderWindow::bindCustomShader(const std::shared_ptr<Shader>& customShader,
-		const std::shared_ptr<Texture2D>& texture) {
+		const std::shared_ptr<Texture2D>& texture, const BlendMode& blendMode) {
 	const std::shared_ptr<Texture2D>& boundTexture = (texture && texture->isValid()) ? texture : whiteTexture;
 	boundTexture->bind(0);
 
 	customShader->bind();
-	customShader->setMat4("u_ViewProjection", activeRenderView->getViewProjectionMatrix());
+	customShader->setMat4(VIEW_PROJECTION_UNIFORM, activeRenderView->getViewProjectionMatrix());
 	customShader->setInt("u_Texture", 0);
+
+	/* Only a shader that declares it (the Canvas pattern shader) is told: probing first keeps a user
+	 * shader that has no use for the flag from logging a missing-uniform line on every draw. */
+	if (customShader->hasUniform("u_PremultiplyTexels")) {
+		customShader->setFloat("u_PremultiplyTexels", blendMode.premultiplyTexels ? 1.0f : 0.0f);
+	}
 }
 
 void RenderWindow::bindRenderTarget(uint32_t framebufferId, int width, int height, const View* view) {
@@ -1461,10 +1595,15 @@ void RenderWindow::bindRenderTarget(uint32_t framebufferId, int width, int heigh
 
 	/* `resolveViewportPixels` returns a top-left-origin, Y-down position (gl2d convention), but
 	 * `glViewport` takes a bottom-left-origin position -- flip Y to convert between the two. */
-	glViewport(static_cast<int>(viewportPosition.x),
-			height - static_cast<int>(viewportPosition.y + viewportSize.y),
-			static_cast<int>(viewportSize.x),
-			static_cast<int>(viewportSize.y));
+	/* Each edge is rounded on its own rather than truncating a position and a size: with a fractional
+	 * viewport (split-screen at an odd window size) two adjacent views then share the exact same edge,
+	 * where truncating left up to a pixel of gap or overlap between them. */
+	int viewportLeft = static_cast<int>(std::lround(viewportPosition.x));
+	int viewportRight = static_cast<int>(std::lround(viewportPosition.x + viewportSize.x));
+	int viewportTop = static_cast<int>(std::lround(viewportPosition.y));
+	int viewportBottom = static_cast<int>(std::lround(viewportPosition.y + viewportSize.y));
+	glViewport(viewportLeft, height - viewportBottom, viewportRight - viewportLeft,
+			viewportBottom - viewportTop);
 	activeRenderView = view;
 	updateCullBounds(*view);
 
@@ -1556,9 +1695,9 @@ void RenderWindow::flushQuadBatch() {
 	 * current and a u_ViewProjection still at its zero-initialized value -- every vertex collapses to
 	 * w = 0 and nothing rasterizes, silently. */
 	if (currentBatchShader) {
-		bindCustomShader(currentBatchShader, currentBatchTexture);
+		bindCustomShader(currentBatchShader, currentBatchTexture, currentBatchBlendMode);
 	} else {
-		bindDefaultShader();
+		bindDefaultShader(currentBatchBlendMode);
 	}
 	applyBlendMode(currentBatchBlendMode);
 
@@ -1761,7 +1900,7 @@ void RenderWindow::drawQuadImmediate(const Mat4& transform, const Vec2& size, co
 
 	immediateQuadVertexBuffer->setData(vertices, static_cast<uint32_t>(sizeof(vertices)));
 
-	bindCustomShader(customShader, texture);
+	bindCustomShader(customShader, texture, blendMode);
 	applyBlendMode(blendMode);
 
 	immediateQuadVertexArray->bind();
@@ -1898,9 +2037,9 @@ void RenderWindow::drawCircle(const Mat4& transform, float radius, uint32_t poin
 	circleVertexArray->bind();
 
 	if (hasCustomShader) {
-		bindCustomShader(customShader, nullptr);
+		bindCustomShader(customShader, nullptr, blendMode);
 	} else {
-		bindDefaultShader();
+		bindDefaultShader(blendMode);
 		whiteTexture->bind(0);
 	}
 	applyBlendMode(blendMode);
@@ -2037,7 +2176,9 @@ void RenderWindow::drawPrimitives(const Mat4& transform, const Vertex* vertices,
 
 	/* Skipped for a custom shader for the same reason drawQuad/drawCircle skip theirs: a user vertex
 	 * stage may move the geometry anywhere these transformed positions don't describe. */
-	if (!hasCustomShader && !isWorldBoxVisible(minX, maxX, minY, maxY)) {
+	float cullMargin = pixelsToWorld(PRIMITIVE_CULL_MARGIN_PIXELS);
+	if (!hasCustomShader && !isWorldBoxVisible(minX - cullMargin, maxX + cullMargin, minY - cullMargin,
+			maxY + cullMargin)) {
 		return;
 	}
 
@@ -2056,9 +2197,9 @@ void RenderWindow::drawPrimitives(const Mat4& transform, const Vertex* vertices,
 	primitiveVertexArray->bind();
 
 	if (hasCustomShader) {
-		bindCustomShader(customShader, texture);
+		bindCustomShader(customShader, texture, blendMode);
 	} else {
-		bindDefaultShader();
+		bindDefaultShader(blendMode);
 		if (hasTexture) {
 			texture->bind(0);
 		} else {
@@ -2068,6 +2209,54 @@ void RenderWindow::drawPrimitives(const Mat4& transform, const Vertex* vertices,
 	applyBlendMode(blendMode);
 
 	glDrawArrays(toGlPrimitiveType(type), 0, static_cast<int>(count));
+}
+
+void RenderWindow::drawTrianglesSingleCoverage(const Mat4& transform, const Vertex* vertices,
+		std::size_t count, const BlendMode& blendMode, const std::shared_ptr<Texture2D>& texture,
+		const std::shared_ptr<Shader>& customShader) {
+	if (!isValid() || count == 0) {
+		return;
+	}
+
+	makeContextCurrent();
+
+	/* Every pixel inside the active clip (if any) holds exactly clipDepth in this target's stencil
+	 * buffer, and every pixel of a target with no clip holds 0 -- clear() zeroes it, and nothing but
+	 * the clip writes it. The clip mask only exists on the framebuffer it was built on. */
+	int clipDepth = (clipMaskFramebuffer == activeFramebufferId) ? clipMaskDepth : 0;
+
+	/* Pass 1, with color: a pixel at clipDepth takes the first triangle that covers it and is raised
+	 * to clipDepth + 1, which every later triangle then fails against. The pending quad batch is
+	 * flushed by drawPrimitives *before* it draws, but the stencil state is set up here first -- so
+	 * flush now, or the batch would be drawn under this call's stencil rules. */
+	flushQuadBatch();
+
+	glEnable(GL_STENCIL_TEST);
+	glStencilMask(0xFF);
+	glStencilFunc(GL_EQUAL, clipDepth, 0xFF);
+	glStencilOp(GL_KEEP, GL_KEEP, GL_INCR);
+	drawPrimitives(transform, vertices, count, PrimitiveType::Triangles, customShader, blendMode,
+			texture);
+
+	/* Pass 2, colorless: the same triangles walk the raised pixels back down, again once each (the
+	 * first to reach a pixel decrements it, the rest see clipDepth and fail), leaving the stencil
+	 * buffer as it was found. */
+	glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+	glStencilFunc(GL_EQUAL, clipDepth + 1, 0xFF);
+	glStencilOp(GL_KEEP, GL_KEEP, GL_DECR);
+	drawPrimitives(transform, vertices, count, PrimitiveType::Triangles, customShader, BlendMode::NONE,
+			texture);
+	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+
+	/* Back to the state endClipMaskBuild/bindRenderTarget leave: the clip test if one is active on
+	 * this target, no stencil test otherwise; writes off either way. */
+	glStencilMask(0x00);
+	glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+	if (clipDepth > 0) {
+		glStencilFunc(GL_LEQUAL, clipDepth, 0xFF);
+	} else {
+		glDisable(GL_STENCIL_TEST);
+	}
 }
 
 /**
@@ -2099,6 +2288,9 @@ void RenderWindow::drawPrimitives(PrimitiveCache& cache, bool verticesChanged, c
 	bool hasCustomShader = customShader && customShader->isValid();
 	bool hasTexture = texture && texture->isValid();
 	bool pixelsFlipped = hasTexture && texture->arePixelsFlipped();
+
+	/* VAOs are per-context: a cache last drawn in another window must start over in this one. */
+	claimPrimitiveCache(cache);
 
 	/* Same reasoning as the uncached overload: a custom shader always gets its coordinates. */
 	bool keepsTexCoords = hasTexture || hasCustomShader;
@@ -2154,7 +2346,9 @@ void RenderWindow::drawPrimitives(PrimitiveCache& cache, bool verticesChanged, c
 
 	/* Skipped for a custom shader for the same reason drawQuad/drawCircle skip theirs: a user vertex
 	 * stage may move the geometry anywhere these transformed positions don't describe. */
-	if (!hasCustomShader && !isWorldBoxVisible(cache.minX, cache.maxX, cache.minY, cache.maxY)) {
+	float cullMargin = pixelsToWorld(PRIMITIVE_CULL_MARGIN_PIXELS);
+	if (!hasCustomShader && !isWorldBoxVisible(cache.minX - cullMargin, cache.maxX + cullMargin,
+			cache.minY - cullMargin, cache.maxY + cullMargin)) {
 		return;
 	}
 
@@ -2164,9 +2358,9 @@ void RenderWindow::drawPrimitives(PrimitiveCache& cache, bool verticesChanged, c
 	cache.vertexArray->bind();
 
 	if (hasCustomShader) {
-		bindCustomShader(customShader, texture);
+		bindCustomShader(customShader, texture, blendMode);
 	} else {
-		bindDefaultShader();
+		bindDefaultShader(blendMode);
 		if (hasTexture) {
 			texture->bind(0);
 		} else {

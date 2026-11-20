@@ -1,10 +1,13 @@
 #include "gl2d/Keyboard.hpp"
 
 #include "gl2d/RenderWindow.hpp"
+#include "gl2d/Utf8.hpp"
 
 #include <GLFW/glfw3.h>
 
 #include <cctype>
+#include <chrono>
+#include <unordered_map>
 
 namespace gl2d {
 
@@ -238,8 +241,40 @@ static bool isTypedByAnotherKey(Keyboard::Key key, Keyboard::Scancode except) {
 	return false;
 }
 
+/**
+ * @brief `Keyboard::delocalize` behind a short-lived cache, for the per-frame polling path.
+ *
+ * `delocalize` asks the OS for the name of up to 37 keys on each call (a `ToUnicode` round trip
+ * each on Windows), too much for a game testing several keys every frame. The answers are kept for
+ * `CACHE_LIFETIME`, so a layout switched mid-run is still followed, within that delay.
+ *
+ * @param key Key to convert.
+ * @return The physical key typing `key` in the active layout.
+ */
+static Keyboard::Scancode delocalizeCached(Keyboard::Key key) {
+	using Clock = std::chrono::steady_clock;
+	static constexpr std::chrono::milliseconds CACHE_LIFETIME(250);
+	static std::unordered_map<int, Keyboard::Scancode> cache;
+	static Clock::time_point filledAt;
+
+	Clock::time_point now = Clock::now();
+	if (now - filledAt > CACHE_LIFETIME) {
+		cache.clear();
+		filledAt = now;
+	}
+
+	auto found = cache.find(static_cast<int>(key));
+	if (found != cache.end()) {
+		return found->second;
+	}
+
+	Keyboard::Scancode scancode = Keyboard::delocalize(key);
+	cache.emplace(static_cast<int>(key), scancode);
+	return scancode;
+}
+
 bool Keyboard::isKeyPressed(const RenderWindow& window, Key key) {
-	return isKeyPressed(window, delocalize(key));
+	return isKeyPressed(window, delocalizeCached(key));
 }
 
 bool Keyboard::isKeyPressed(const RenderWindow& window, Scancode scancode) {
@@ -419,6 +454,17 @@ std::string Keyboard::getDescription(Scancode scancode) {
 			std::string description(name);
 			if (description.size() == 1) {
 				description[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(description[0])));
+				return description;
+			}
+
+			/* A two-byte name holding one Latin-1 letter ("é", "ç", "ù"): its capital sits 0x20 below
+			 * (0xDF "ß" and 0xF7 "÷" have none). std::toupper only knows single bytes. */
+			std::u32string codepoints = decodeUtf8(description);
+			if (codepoints.size() == 1 && codepoints[0] >= 0xE0 && codepoints[0] <= 0xFE
+					&& codepoints[0] != 0xF7) {
+				char32_t capital = codepoints[0] - 0x20;
+				description = std::string{static_cast<char>(0xC0 | (capital >> 6)),
+						static_cast<char>(0x80 | (capital & 0x3F))};
 			}
 			return description;
 		}

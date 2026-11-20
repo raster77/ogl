@@ -97,7 +97,8 @@ public:
 	 * `Mouse::isButtonPressed` for the same reason on the mouse side.
 	 *
 	 * @param window Window to query key state from.
-	 * @param key Key to check; resolved to a physical key through `delocalize`.
+	 * @param key Key to check; resolved to a physical key through `delocalize`, whose answer is
+	 * cached for 250 ms here (a layout switched mid-run is followed within that delay). Not thread-safe.
 	 * @return `true` if the key is currently pressed, `false` if released, unrecognized, or absent
 	 * from the active layout.
 	 */

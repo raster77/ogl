@@ -113,7 +113,7 @@ void GlowEffect::ensureGlowTarget(uint32_t width, uint32_t height) {
 		return;
 	}
 
-	glowTarget = std::make_unique<RenderTexture>(width, height);
+	glowTarget = std::make_unique<RenderTexture>(width, height, Texture2D::Format::RGBA, false);
 }
 
 void GlowEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D>& source, RenderTexture& destination) {

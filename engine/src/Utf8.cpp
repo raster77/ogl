@@ -35,13 +35,11 @@ void decodeUtf8(const std::string& utf8, std::u32string& result) {
 			continue;
 		}
 
-		/* Truncated at the end of the string: `break`, where every other malformed case below resyncs
-		 * with `++i; continue`. Same outcome either way -- resyncing here could only rescan the
-		 * continuation bytes of this same truncated sequence, which are not decodable on their own and
-		 * would each be skipped in turn -- but leaving the loop says outright that nothing decodable
-		 * remains, rather than making the reader work that out. */
+		/* Truncated at the end of the string: skip the lead byte and resync like every other malformed
+		 * case. Not a `break`: the bytes after it need not be continuations ("\xE2A" must keep the A). */
 		if (i + continuationCount >= utf8.size()) {
-			break;
+			++i;
+			continue;
 		}
 
 		bool valid = true;

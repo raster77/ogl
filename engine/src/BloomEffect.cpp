@@ -86,7 +86,15 @@ BloomEffect::BloomEffect(float threshold, float intensity) :
 				BRIGHT_PASS_FRAGMENT_SOURCE)),
 		compositeShader(std::make_shared<Shader>(RenderWindow::getDefaultVertexSource(),
 				COMPOSITE_FRAGMENT_SOURCE)),
-		threshold(threshold), intensity(intensity), blurRadius(3.0f), downscale(2), targetFailureReported(false) {
+		threshold(threshold), intensity(intensity), blurRadius(3.0f), downscale(2), compositeOnScene(false), targetFailureReported(false) {
+}
+
+void BloomEffect::setCompositeOnScene(bool compositeOnScene) {
+	this->compositeOnScene = compositeOnScene;
+}
+
+bool BloomEffect::isCompositeOnScene() const {
+	return compositeOnScene;
 }
 
 void BloomEffect::setThreshold(float threshold) {
@@ -131,7 +139,7 @@ void BloomEffect::ensureGlowTarget(uint32_t width, uint32_t height) {
 		return;
 	}
 
-	glowTarget = std::make_unique<RenderTexture>(width, height);
+	glowTarget = std::make_unique<RenderTexture>(width, height, Texture2D::Format::RGBA, false);
 }
 
 void BloomEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D>& source,
@@ -213,7 +221,10 @@ void BloomEffect::run(RenderWindow& window, const std::shared_ptr<Texture2D>& so
 }
 
 void BloomEffect::apply(const PostProcessContext& context) {
-	run(context.window, context.source, context.scene, context.destination);
+	/* The previous effect's output by default, so effects placed before the bloom are not dropped
+	 * from the base image; the raw scene only on request. */
+	run(context.window, context.source, compositeOnScene ? context.scene : context.source,
+			context.destination);
 }
 
 } /* namespace gl2d */
