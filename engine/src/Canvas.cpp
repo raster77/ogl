@@ -1150,27 +1150,30 @@ bool pointInOrOnTriangle(const Vec2& a, const Vec2& b, const Vec2& c, const Vec2
 }
 
 /**
- * @brief Whether `p` lies strictly inside triangle `abc` -- on no edge and at no vertex --
- * independent of its winding direction.
+ * @brief Whether the ring vertex `p` forbids clipping the ear `abc`: `p` lies inside the triangle or on one
+ * of its edges, without being at the same coordinates as one of its corners.
  *
- * Deliberately stricter than `pointInOrOnTriangle`: `triangulatePolygonWithHoles`'s ear-blocking
- * scan uses this one instead, since a boundary-inclusive test would treat a hole's bridge duplicate
- * -- planted by `spliceBridge` at the exact same coordinates as the vertex it duplicates -- as
- * "inside" every candidate ear that touches that vertex, which would block every ear near a bridge
- * and stall the whole triangulation (a real bug this function's strictness fixes, not a
- * hypothetical: it reproduces on any square-with-a-centered-square-hole).
+ * A vertex exactly on the ear's boundary must block it. On the diagonal `ac` in particular, clipping the
+ * ear would leave `p` on the edge of the remaining ring, and later ears then overlap the triangles already
+ * emitted (visible as a thin sliver of double alpha, or a flipped triangle, on a coastline with nearly
+ * collinear points). A strict test misses that case.
+ *
+ * A vertex at the same coordinates as a corner never blocks: `spliceBridge` plants duplicates of the bridge
+ * endpoints at the exact same coordinates as the vertex it duplicates, and counting those as "inside" would
+ * block every ear touching the bridge and stall the whole triangulation (it reproduces on any
+ * square-with-a-centered-square-hole).
  *
  * @param a First corner.
  * @param b Second corner.
  * @param c Third corner.
  * @param p Point to test.
- * @return `true` only if `p` is strictly interior to `abc`.
+ * @return `true` if `p` blocks the ear.
  */
-bool pointStrictlyInsideTriangle(const Vec2& a, const Vec2& b, const Vec2& c, const Vec2& p) {
-	float d1 = signedTriangleArea2(a, b, p);
-	float d2 = signedTriangleArea2(b, c, p);
-	float d3 = signedTriangleArea2(c, a, p);
-	return (d1 > 0.0f && d2 > 0.0f && d3 > 0.0f) || (d1 < 0.0f && d2 < 0.0f && d3 < 0.0f);
+bool blocksEar(const Vec2& a, const Vec2& b, const Vec2& c, const Vec2& p) {
+	if ((p.x == a.x && p.y == a.y) || (p.x == b.x && p.y == b.y) || (p.x == c.x && p.y == c.y)) {
+		return false;
+	}
+	return pointInOrOnTriangle(a, b, c, p);
 }
 
 /**
@@ -1704,7 +1707,7 @@ std::vector<Vec2> triangulatePolygonWithHoles(const std::vector<Vec2>& outer,
 		if (isEar) {
 			std::size_t scan = arena[next].next;
 			while (scan != prev) {
-				if (pointStrictlyInsideTriangle(a, b, c, arena[scan].point)) {
+				if (blocksEar(a, b, c, arena[scan].point)) {
 					isEar = false;
 					break;
 				}
