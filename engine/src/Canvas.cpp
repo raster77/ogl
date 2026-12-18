@@ -3,6 +3,7 @@
 #include "gl2d/BlendMode.hpp"
 #include "gl2d/PrimitiveArray.hpp"
 #include "gl2d/RenderWindow.hpp"
+#include "gl2d/Shader.hpp"
 #include "gl2d/Utf8.hpp"
 #include "gl2d/Vertex.hpp"
 
@@ -11,6 +12,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <utility>
 
 namespace gl2d {
 
@@ -29,6 +31,54 @@ constexpr uint32_t GRADIENT_MESH_RESOLUTION = 16;
  * @brief Deepest `save()` nesting `Canvas` keeps; see `Canvas::save`.
  */
 constexpr std::size_t MAX_STATE_STACK_DEPTH = 1024;
+
+/** @brief Share of a ring's area its triangles may miss or exceed before ear clipping is retried. */
+constexpr double AREA_TOLERANCE_RELATIVE = 1e-3;
+
+/** @brief Glyphs per translucent dilated text draw call; the size of the shader's `u_Bounds`. */
+constexpr std::size_t TEXT_BATCH_GLYPHS = 32;
+
+/** @brief Offset in texture coordinate between two glyphs of a batch, wider than any grown quad. */
+constexpr float TEXT_SLOT = 16.0f;
+
+/* Dilates a glyph by keeping the largest coverage among samples on a circle -- the same eight offsets
+ * the opaque path draws as separate quads, but blended once. Empty fragments are discarded so they do
+ * not claim a pixel in the single-coverage stencil. */
+constexpr const char* DILATION_FRAGMENT_SOURCE = R"(
+#version 330 core
+
+layout(location = 0) out vec4 o_Color;
+
+in vec4 v_Color;
+in vec2 v_TexCoord;
+
+uniform sampler2D u_Texture;
+uniform vec4 u_Bounds[32];
+uniform vec2 u_Radius;
+uniform float u_PremultiplyTexels;
+
+void main()
+{
+	int glyph = int(floor((v_TexCoord.x + 8.0) / 16.0));
+	vec2 uv = v_TexCoord - vec2(16.0 * float(glyph), 0.0);
+	vec4 bounds = u_Bounds[glyph];
+
+	float coverage = 0.0;
+	for (int i = 0; i < 8; ++i) {
+		float angle = 6.28318530718 * float(i) / 8.0;
+		vec2 at = uv - u_Radius * vec2(cos(angle), sin(angle));
+		float alpha = texture(u_Texture, clamp(at, bounds.xy, bounds.zw)).a;
+		bool inside = all(greaterThanEqual(at, bounds.xy)) && all(lessThanEqual(at, bounds.zw));
+		coverage = max(coverage, inside ? alpha : 0.0);
+	}
+
+	if (coverage <= 0.0) {
+		discard;
+	}
+
+	o_Color = v_Color * vec4(vec3(mix(1.0, coverage, u_PremultiplyTexels)), coverage);
+}
+)";
 
 /**
  * @brief Chooses how finely one gradient-filled/stroked triangle is subdivided, scaled down from
@@ -420,6 +470,8 @@ void appendFeatherQuad(const Vec2& inner0, const Vec2& inner1, const Vec2& outer
 	out.emplace_back(outer0, transparent0);
 }
 
+float signedTriangleArea2(const Vec2& a, const Vec2& b, const Vec2& c);
+
 /**
  * @brief Signed area of a closed polygon via the shoelace formula, twice the true area with sign
  * encoding winding direction -- used to compare two subpaths' relative winding
@@ -433,10 +485,10 @@ void appendFeatherQuad(const Vec2& inner0, const Vec2& inner1, const Vec2& outer
  */
 float polygonSignedArea(const std::vector<Vec2>& points) {
 	float area = 0.0f;
-	for (std::size_t i = 0; i < points.size(); ++i) {
-		const Vec2& a = points[i];
-		const Vec2& b = points[(i + 1) % points.size()];
-		area += a.x * b.y - b.x * a.y;
+	/* Summed relative to the first point: on absolute coordinates far from the origin, the products round
+	 * by more than a small polygon's area and the sign comes out random. */
+	for (std::size_t i = 1; i + 1 < points.size(); ++i) {
+		area += signedTriangleArea2(points[0], points[i], points[i + 1]);
 	}
 	return area;
 }
@@ -723,14 +775,16 @@ struct StrokeSegment {
 
 /**
  * @brief Builds direction/normal data for every segment of a subpath, in path order -- including
- * the closing segment back to the first point for a closed subpath -- skipping any segment whose
- * two points coincide, so a joint's two neighbors always have well-defined directions.
+ * the closing segment back to the first point for a closed subpath -- merging away any segment too
+ * short to have a meaningful direction, so a joint's two neighbors always have well-defined ones.
  *
  * @param points Subpath points; fewer than 2 leaves nothing to segment.
  * @param closed `true` to also build the closing segment from the last point back to the first.
+ * @param halfWidth Half the line width; a segment under a thousandth of it is invisible.
  * @return The subpath's non-degenerate segments, in path order; none for fewer than 2 points.
  */
-std::vector<StrokeSegment> buildStrokeSegments(const std::vector<Vec2>& points, bool closed) {
+std::vector<StrokeSegment> buildStrokeSegments(const std::vector<Vec2>& points, bool closed,
+		float halfWidth) {
 	std::vector<StrokeSegment> segments;
 
 	/* States the "at least 2 points" contract as much as it guards the subtraction below: on an
@@ -744,16 +798,21 @@ std::vector<StrokeSegment> buildStrokeSegments(const std::vector<Vec2>& points, 
 
 	std::size_t segmentCount = points.size() - 1 + (closed ? 1 : 0);
 	segments.reserve(segmentCount);
+	Vec2 p0 = points[0];
 	for (std::size_t i = 0; i < segmentCount; ++i) {
-		const Vec2& p0 = points[i];
 		const Vec2& p1 = points[(i + 1) % points.size()];
 
+		/* The second term covers rounding far from the origin: sin(2 PI) alone leaves a full circle's
+		 * last point a few ulps off its first. A skipped point leaves p0 in place, so a run of short
+		 * steps still adds up to a segment. */
+		float tolerance = std::max(halfWidth * 1e-3f, std::max(std::fabs(p1.x), std::fabs(p1.y)) * 4e-7f);
 		Vec2 dir = direction(p0, p1);
-		if (dir.x == 0.0f && dir.y == 0.0f) {
+		if ((dir.x == 0.0f && dir.y == 0.0f) || distance(p0, p1) <= tolerance) {
 			continue;
 		}
 
 		segments.push_back(StrokeSegment{ p0, p1, dir, Vec2(-dir.y, dir.x) });
+		p0 = p1;
 	}
 
 	return segments;
@@ -808,7 +867,7 @@ void buildStrokeVertices(const std::vector<Vec2>& points, bool closed, float hal
 		LineJoin lineJoin, LineCap lineCap, float miterLimit, const Color& color,
 		const CanvasGradient* gradient, float globalAlpha, float featherWidth,
 		std::vector<Vertex>& out, std::size_t wholePathSegmentCount = 0) {
-	std::vector<StrokeSegment> segments = buildStrokeSegments(points, closed);
+	std::vector<StrokeSegment> segments = buildStrokeSegments(points, closed, halfWidth);
 	if (segments.empty()) {
 		return;
 	}
@@ -991,6 +1050,48 @@ bool pointInPolygon(const Vec2& point, const std::vector<Vec2>& polygon) {
 }
 
 /**
+ * @brief Whether a point lies on a polygon's outline, to within `tolerance`.
+ */
+bool isOnBoundary(const Vec2& point, const std::vector<Vec2>& polygon, double tolerance) {
+	for (std::size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+		const double edgeX = static_cast<double>(polygon[i].x) - polygon[j].x;
+		const double edgeY = static_cast<double>(polygon[i].y) - polygon[j].y;
+		const double toX = static_cast<double>(point.x) - polygon[j].x;
+		const double toY = static_cast<double>(point.y) - polygon[j].y;
+		const double lengthSquared = edgeX * edgeX + edgeY * edgeY;
+		const double t = lengthSquared > 0.0
+				? std::clamp((toX * edgeX + toY * edgeY) / lengthSquared, 0.0, 1.0) : 0.0;
+		const double dx = toX - t * edgeX;
+		const double dy = toY - t * edgeY;
+		if (dx * dx + dy * dy <= tolerance * tolerance) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * @brief Picks a point of `subpath` that tells on which side of `other` it lies: one off `other`'s
+ * outline, where `pointInPolygon` answers arbitrarily. A vertex first, then an edge midpoint; the
+ * first vertex if the two contours coincide everywhere.
+ */
+Vec2 containmentTestPoint(const std::vector<Vec2>& subpath, const std::vector<Vec2>& other,
+		double tolerance) {
+	for (const Vec2& point : subpath) {
+		if (!isOnBoundary(point, other, tolerance)) {
+			return point;
+		}
+	}
+	for (std::size_t i = 0, j = subpath.size() - 1; i < subpath.size(); j = i++) {
+		const Vec2 middle = (subpath[i] + subpath[j]) * 0.5f;
+		if (!isOnBoundary(middle, other, tolerance)) {
+			return middle;
+		}
+	}
+	return subpath[0];
+}
+
+/**
  * @brief Per-subpath result of `classifySubpathsForFill`: which subpaths cut a hole in an enclosing
  * one, per the active `FillRule`, and which one that is.
  */
@@ -1006,7 +1107,7 @@ struct FillClassification {
 
 /**
  * @brief Groups a path's subpaths into a nesting tree -- by point-in-polygon containment of each
- * subpath's own first point against every other -- and decides, per `rule`, which ones are holes
+ * subpath against every other, through a point off the other's outline -- and decides, per `rule`, which ones are holes
  * cut into their nearest enclosing subpath rather than solid regions of their own.
  *
  * `EvenOdd`: a subpath nested an odd number of levels deep is always a hole of its nearest
@@ -1068,16 +1169,20 @@ FillClassification classifySubpathsForFill(const std::vector<const std::vector<V
 		if (subpaths[i]->size() < 3) {
 			continue;
 		}
-		Vec2 testPoint = (*subpaths[i])[0];
 		for (std::size_t j = 0; j < n; ++j) {
 			if (j == i || subpaths[j]->size() < 3) {
 				continue;
 			}
-			if (testPoint.x < boundsMin[j].x || testPoint.x > boundsMax[j].x
-					|| testPoint.y < boundsMin[j].y || testPoint.y > boundsMax[j].y) {
+			if (boundsMin[i].x < boundsMin[j].x || boundsMax[i].x > boundsMax[j].x
+					|| boundsMin[i].y < boundsMin[j].y || boundsMax[i].y > boundsMax[j].y) {
 				continue;
 			}
-			if (pointInPolygon(testPoint, *subpaths[j])) {
+			/* A few ulps of the coordinates, or a hundred-thousandth of the contour's size. */
+			const double magnitude = std::max({std::fabs(boundsMin[j].x), std::fabs(boundsMin[j].y),
+					std::fabs(boundsMax[j].x), std::fabs(boundsMax[j].y)});
+			const double extent = std::max(boundsMax[j].x - boundsMin[j].x, boundsMax[j].y - boundsMin[j].y);
+			const double tolerance = std::max(magnitude * 4e-7, extent * 1e-5);
+			if (pointInPolygon(containmentTestPoint(*subpaths[i], *subpaths[j], tolerance), *subpaths[j])) {
 				contains[j * n + i] = 1;
 			}
 		}
@@ -1242,24 +1347,32 @@ std::size_t buildRing(const std::vector<Vec2>& rawPoints, bool wantNegativeArea,
 }
 
 /**
+ * @brief Whether the segment from the ring vertex `index` to `target` starts on the inner side of the ring.
+ *
+ * A vertex already used by a bridge exists twice at the same coordinates; only one of the two copies faces a
+ * given hole, and bridging to the other one crosses the ring.
+ */
+bool isLocallyInside(std::size_t index, const Vec2& target, const std::vector<EarClipNode>& arena) {
+	const Vec2& previous = arena[arena[index].prev].point;
+	const Vec2& point = arena[index].point;
+	const Vec2& next = arena[arena[index].next].point;
+	bool leftOfOutgoing = signedTriangleArea2(point, next, target) >= 0.0f;
+	bool leftOfIncoming = signedTriangleArea2(previous, point, target) >= 0.0f;
+	return signedTriangleArea2(previous, point, next) > 0.0f ? leftOfOutgoing && leftOfIncoming
+			: leftOfOutgoing || leftOfIncoming;
+}
+
+/**
  * @brief Finds the outer-ring vertex a hole ring should bridge to: casts a ray from the hole's
  * leftmost point toward -X, takes the nearest crossing's rightward endpoint as a first candidate,
  * then refines it against any outer vertex that would otherwise sit inside the bridge triangle --
  * the standard two-step construction earcut-style triangulators use to merge a hole into the outer
  * ring without the bridge edge crossing the outer boundary.
  *
- * The ray is cast at a height nudged a hair off the hole's own leftmost point (`rayY` below), not
- * exactly through it: a ray passing *exactly* through another ring vertex is a classic ray-casting
- * degeneracy, and with two arc-built holes it is not a rare adversarial case but an easy one to
- * hit by construction -- `arc(cx, cy, r, 0, 2*PI, ...)` always samples a vertex at exactly
- * `(cx + r, cy)` (its `startAngle`), so two holes (or a hole and the outer contour) centered on the
- * same horizontal line put ring vertices from *different* rings on that exact line together. Each
- * crossing edge is tested independently, so a ray through such a vertex can register zero, one or
- * two crossings there depending on which way its two adjacent edges happen to lean, occasionally
- * picking a wrong or missing bridge candidate -- seen in examples/canvasfillrules's two-holes panel
- * as a brief tear in the fill once an orbit, exactly when both holes' centers cross the outer
- * circle's own `startAngle` row. The nudge is tiny relative to any ordinary shape (a fraction of a
- * local unit) and only steers which crossing gets *found*, not the geometry of the bridge itself.
+ * The ray is cast one float step above the hole's own leftmost point (`rayY` below): a ray passing exactly
+ * through another ring vertex can register zero, one or two crossings there, and `arc` puts vertices of
+ * circles centered on the same line at exactly the same height. The step must stay that small: one
+ * proportional to the ordinate is metres wide far from the origin and picks an edge the hole does not face.
  *
  * @param holeLeftmost Index (into `arena`) of the hole ring's leftmost point -- see
  * `triangulatePolygonWithHoles`, which finds it before calling this.
@@ -1275,8 +1388,7 @@ std::size_t findHoleBridge(std::size_t holeLeftmost, std::size_t outerStart,
 	float hx = arena[holeLeftmost].point.x;
 	float hy = arena[holeLeftmost].point.y;
 
-	constexpr float RAY_EPSILON_RELATIVE = 1e-4f;
-	float rayY = hy + std::max(std::fabs(hy), 1.0f) * RAY_EPSILON_RELATIVE;
+	float rayY = std::nextafter(hy, std::numeric_limits<float>::infinity());
 
 	float bestX = -std::numeric_limits<float>::infinity();
 	std::size_t bridge = static_cast<std::size_t>(-1);
@@ -1321,7 +1433,8 @@ std::size_t findHoleBridge(std::size_t holeLeftmost, std::size_t outerStart,
 	do {
 		const Vec2& candidate = arena[p].point;
 		if (candidate.x <= hx && candidate.x >= arena[bridge].point.x
-				&& pointInOrOnTriangle(Vec2(hx, hy), arena[bridge].point, rayPoint, candidate)) {
+				&& pointInOrOnTriangle(Vec2(hx, hy), arena[bridge].point, rayPoint, candidate)
+				&& isLocallyInside(p, Vec2(hx, hy), arena)) {
 			float dx = hx - candidate.x;
 			float tangent = dx != 0.0f ? std::fabs(hy - candidate.y) / dx
 					: std::numeric_limits<float>::infinity();
@@ -1371,6 +1484,163 @@ void spliceBridge(std::size_t outerBridge, std::size_t holeLeftmost,
 
 	arena[holePrev].next = holeDup;
 	arena[holeDup].prev = holePrev;
+}
+
+/** @brief Which ring vertices forbid clipping an ear. */
+enum class EarBlocking {
+	/** Any vertex in the triangle, except one at the coordinates of a corner: see `blocksEar`. */
+	LENIENT,
+	/** Only a reflex or flat vertex, the duplicate of a corner included: see `blocksEarStrictly`. */
+	STRICT
+};
+
+/** @brief What one ear clipping pass produced. */
+struct ClippedRing {
+	std::vector<Vec2> triangles;
+	/** Vertices still in the ring when no ear could be found any more; 0 when the ring was fully filled. */
+	std::size_t unfilledVertices;
+};
+
+/**
+ * @brief The stricter counterpart of `blocksEar`, for rings where a hole touches the outline or another hole.
+ *
+ * There a vertex exists twice at the same coordinates, and ignoring every copy of a corner lets an ear cover
+ * the hole. Here only the copy of the first corner is ignored, and convex vertices never block.
+ *
+ * @param a First corner.
+ * @param b Second corner.
+ * @param c Third corner.
+ * @param index Ring vertex tested.
+ * @param arena Node arena the ring lives in.
+ * @return `true` if the vertex blocks the ear.
+ */
+bool blocksEarStrictly(const Vec2& a, const Vec2& b, const Vec2& c, std::size_t index,
+		const std::vector<EarClipNode>& arena) {
+	const Vec2& point = arena[index].point;
+	if (point.x == a.x && point.y == a.y) {
+		return false;
+	}
+	return pointInOrOnTriangle(a, b, c, point)
+			&& signedTriangleArea2(arena[arena[index].prev].point, point, arena[arena[index].next].point) <= 0.0f;
+}
+
+/**
+ * @brief Unlinks the ring vertices that enclose no area: repeated points and points on a straight edge.
+ *
+ * @param node A node of the ring; moved to a node still in it if vertices are removed.
+ * @param remaining Vertex count of the ring, updated; never brought below 3.
+ * @param arena Node arena the ring lives in.
+ * @return `true` if at least one vertex was removed.
+ */
+bool removeFlatVertices(std::size_t& node, std::size_t& remaining, std::vector<EarClipNode>& arena) {
+	bool removed = false;
+	std::size_t current = node;
+	for (std::size_t visits = remaining; visits > 0 && remaining > 3; --visits) {
+		std::size_t prev = arena[current].prev;
+		std::size_t next = arena[current].next;
+		const Vec2& point = arena[current].point;
+		const Vec2& following = arena[next].point;
+		if ((point.x == following.x && point.y == following.y)
+				|| signedTriangleArea2(arena[prev].point, point, following) == 0.0f) {
+			arena[prev].next = next;
+			arena[next].prev = prev;
+			--remaining;
+			removed = true;
+			node = next;
+		}
+		current = next;
+	}
+	return removed;
+}
+
+/**
+ * @brief Clips ears off a ring until three vertices are left or no ear can be found.
+ *
+ * @param arena Node arena, taken by value since clipping rewires it.
+ * @param ringStart Any node of the ring, holes already bridged in.
+ * @param blocking Which vertices forbid an ear. `STRICT` also drops flat vertices when it finds no ear.
+ * @return The triangles and the number of vertices left unfilled.
+ */
+ClippedRing clipEars(std::vector<EarClipNode> arena, std::size_t ringStart, EarBlocking blocking) {
+	std::vector<Vec2> triangles;
+
+	std::size_t remaining = 0;
+	std::size_t node = ringStart;
+	do {
+		++remaining;
+		node = arena[node].next;
+	} while (node != ringStart);
+
+	std::size_t stall = 0;
+	while (remaining > 3 && stall < remaining) {
+		std::size_t prev = arena[node].prev;
+		std::size_t next = arena[node].next;
+		const Vec2& a = arena[prev].point;
+		const Vec2& b = arena[node].point;
+		const Vec2& c = arena[next].point;
+
+		bool isEar = signedTriangleArea2(a, b, c) > 0.0f;
+		if (isEar) {
+			std::size_t scan = arena[next].next;
+			while (scan != prev) {
+				if (blocking == EarBlocking::STRICT ? blocksEarStrictly(a, b, c, scan, arena)
+						: blocksEar(a, b, c, arena[scan].point)) {
+					isEar = false;
+					break;
+				}
+				scan = arena[scan].next;
+			}
+		}
+
+		if (isEar) {
+			triangles.push_back(a);
+			triangles.push_back(b);
+			triangles.push_back(c);
+
+			arena[prev].next = next;
+			arena[next].prev = prev;
+			--remaining;
+			stall = 0;
+			node = next;
+		} else {
+			node = next;
+			++stall;
+			if (blocking == EarBlocking::STRICT && stall >= remaining
+					&& removeFlatVertices(node, remaining, arena)) {
+				stall = 0;
+			}
+		}
+	}
+
+	if (remaining == 3) {
+		triangles.push_back(arena[arena[node].prev].point);
+		triangles.push_back(arena[node].point);
+		triangles.push_back(arena[arena[node].next].point);
+		remaining = 0;
+	}
+
+	return ClippedRing{std::move(triangles), remaining};
+}
+
+/** @brief Area enclosed by a ring of the arena, summed relative to its first point to keep precision. */
+double ringAreaOf(std::size_t ringStart, const std::vector<EarClipNode>& arena) {
+	const Vec2& origin = arena[ringStart].point;
+	double doubledArea = 0.0;
+	std::size_t node = arena[ringStart].next;
+	while (arena[node].next != ringStart) {
+		doubledArea += signedTriangleArea2(origin, arena[node].point, arena[arena[node].next].point);
+		node = arena[node].next;
+	}
+	return std::fabs(doubledArea) / 2.0;
+}
+
+/** @brief Total area of a flat triangle list, overlaps counted as many times as they occur. */
+double areaOfTriangles(const std::vector<Vec2>& triangles) {
+	double doubledArea = 0.0;
+	for (std::size_t i = 0; i + 2 < triangles.size(); i += 3) {
+		doubledArea += std::fabs(signedTriangleArea2(triangles[i], triangles[i + 1], triangles[i + 2]));
+	}
+	return doubledArea / 2.0;
 }
 
 /**
@@ -1577,16 +1847,23 @@ float minDashPeriod(const Mat4& transform) {
 }
 
 /**
- * @brief Whether a stroke's color is translucent enough that overlapping pieces of its geometry
- * would show -- the test deciding whether it is drawn with single coverage per pixel.
+ * @brief Whether overlapping pieces of a stroke's geometry would show -- the test deciding whether it
+ * is drawn with single coverage per pixel.
  *
  * @param color The stroke's flat color, already scaled by `globalAlpha` (white for a pattern).
  * @param gradient The stroke's gradient, or `nullptr`; translucent if `globalAlpha` is below 1 or
  * the gradient itself can produce a non-opaque pixel (`CanvasGradient::canBeTranslucent`).
  * @param globalAlpha Current `globalAlpha`.
- * @return `true` if the stroke is not fully opaque.
+ * @param operation Current composite operation: outside `SourceOver`, blending a pixel twice changes
+ * it even when the color is opaque.
+ * @param patterned Whether the stroke samples a pattern, whose texels may be transparent.
+ * @return `true` if each pixel must be blended once only.
  */
-bool strokeIsTranslucent(const Color& color, const CanvasGradient* gradient, float globalAlpha) {
+bool strokeNeedsSingleCoverage(const Color& color, const CanvasGradient* gradient, float globalAlpha,
+		CompositeOperation operation, bool patterned) {
+	if (operation != CompositeOperation::SourceOver || patterned) {
+		return true;
+	}
 	return gradient ? (globalAlpha < 1.0f || gradient->canBeTranslucent()) : color.a < 255;
 }
 
@@ -1685,70 +1962,30 @@ std::vector<Vec2> triangulatePolygonWithHoles(const std::vector<Vec2>& outer,
 		spliceBridge(bridge, entry.leftmost, arena);
 	}
 
-	std::size_t remaining = 0;
-	{
-		std::size_t p2 = ringStart;
-		do {
-			++remaining;
-			p2 = arena[p2].next;
-		} while (p2 != ringStart);
-	}
-
-	std::size_t node = ringStart;
-	std::size_t stall = 0;
-	while (remaining > 3 && stall < remaining) {
-		std::size_t prev = arena[node].prev;
-		std::size_t next = arena[node].next;
-		const Vec2& a = arena[prev].point;
-		const Vec2& b = arena[node].point;
-		const Vec2& c = arena[next].point;
-
-		bool isEar = signedTriangleArea2(a, b, c) > 0.0f;
-		if (isEar) {
-			std::size_t scan = arena[next].next;
-			while (scan != prev) {
-				if (blocksEar(a, b, c, arena[scan].point)) {
-					isEar = false;
-					break;
-				}
-				scan = arena[scan].next;
-			}
-		}
-
-		if (isEar) {
-			triangles.push_back(a);
-			triangles.push_back(b);
-			triangles.push_back(c);
-
-			arena[prev].next = next;
-			arena[next].prev = prev;
-			--remaining;
-			stall = 0;
-			node = next;
-		} else {
-			node = next;
-			++stall;
+	const double ringArea = ringAreaOf(ringStart, arena);
+	ClippedRing clipped = clipEars(arena, ringStart, EarBlocking::LENIENT);
+	const double areaError = std::fabs(areaOfTriangles(clipped.triangles) - ringArea);
+	if (clipped.unfilledVertices > 0 || areaError > ringArea * AREA_TOLERANCE_RELATIVE) {
+		ClippedRing retried = clipEars(std::move(arena), ringStart, EarBlocking::STRICT);
+		const double retriedError = std::fabs(areaOfTriangles(retried.triangles) - ringArea);
+		if (retried.unfilledVertices == 0 ? retriedError <= areaError : retriedError < areaError) {
+			clipped = std::move(retried);
 		}
 	}
 
-	if (remaining > 3) {
-		/* The walk went a full lap without finding an ear: the ring crosses itself (or a hole bridge
-		 * did), which ear clipping cannot handle. The `remaining` vertices left are not filled.
-		 * Reported once per process rather than per frame. */
+	if (clipped.unfilledVertices > 0) {
+		/* Neither rule found its way around the ring: it crosses itself (or a hole bridge did), which ear
+		 * clipping cannot handle. The vertices left are not filled. Reported once per process rather than
+		 * per frame. */
 		static std::atomic<bool> reported(false);
 		if (!reported.exchange(true)) {
-			std::cerr << "[gl2d] Canvas: ear clipping stalled with " << remaining
+			std::cerr << "[gl2d] Canvas: ear clipping stalled with " << clipped.unfilledVertices
 					<< " vertices left; the path is probably self-intersecting and will be partly "
 					"unfilled (reported once)" << std::endl;
 		}
 	}
 
-	if (remaining == 3) {
-		triangles.push_back(arena[arena[node].prev].point);
-		triangles.push_back(arena[node].point);
-		triangles.push_back(arena[arena[node].next].point);
-	}
-
+	triangles = std::move(clipped.triangles);
 	return triangles;
 }
 
@@ -2107,28 +2344,92 @@ void Canvas::appendShadowStrokeVertices(const std::vector<Vec2>& points, bool cl
 	}
 }
 
-void Canvas::drawGlyphDilated(const Vec2& topLeft, const Vec2& glyphSize,
-		const std::shared_ptr<Texture2D>& texture, const Vec2& texCoordMin, const Vec2& texCoordMax,
-		float radius, uint32_t samples, const Color& color, const Mat4& transform) {
-	/* An outline-less glyph (a space) has no ink to draw or dilate. */
-	if (glyphSize.x == 0.0f || glyphSize.y == 0.0f) {
-		return;
+void Canvas::drawGlyphRun(const std::u32string& codepoints, const Vec2& origin, float scale,
+		float radius, const Color& color, const Mat4& transform) {
+	const State& state = currentState();
+	const Font& font = *state.font;
+	BlendMode blendMode = blendModeFor(state.compositeOperation);
+
+	bool singleCoverage = radius > 0.0f
+			&& (color.a < 255 || state.compositeOperation != CompositeOperation::SourceOver);
+	if (singleCoverage && !textDilationShader) {
+		textDilationShader = std::make_shared<Shader>(RenderWindow::getDefaultVertexSource(),
+				DILATION_FRAGMENT_SOURCE);
+	}
+	singleCoverage = singleCoverage && textDilationShader->isValid();
+
+	std::vector<Vertex>& vertices = scratchVertices;
+	vertices.clear();
+	std::size_t batched = 0;
+	auto flushBatch = [&]() {
+		if (batched > 0) {
+			window.drawTrianglesSingleCoverage(transform, vertices.data(), vertices.size(), blendMode,
+					font.getTexture(), textDilationShader);
+			vertices.clear();
+			batched = 0;
+		}
+	};
+
+	Vec2 pen = origin;
+	for (char32_t codepoint : codepoints) {
+		const Font::Glyph* glyph = font.getGlyph(codepoint);
+		if (!glyph) {
+			continue;
+		}
+
+		Vec2 topLeft = pen + glyph->bearing * scale;
+		Vec2 size = glyph->size * scale;
+		pen.x += glyph->advance * scale;
+
+		/* An outline-less glyph (a space) has no ink to draw or dilate. */
+		if (size.x == 0.0f || size.y == 0.0f) {
+			continue;
+		}
+
+		if (singleCoverage) {
+			/* One quad grown by the radius. The glyph's index travels in texCoord.x, TEXT_SLOT apart,
+			 * and names the atlas rectangle the shader must not sample outside of. */
+			Vec2 uvPerUnit((glyph->texCoordMax.x - glyph->texCoordMin.x) / size.x,
+					(glyph->texCoordMax.y - glyph->texCoordMin.y) / size.y);
+			Vec2 grow(radius, radius);
+			Vec2 uvGrow(radius * uvPerUnit.x, radius * uvPerUnit.y);
+			Vec2 uvMin = glyph->texCoordMin - uvGrow;
+			Vec2 uvMax = glyph->texCoordMax + uvGrow;
+			Vec2 cornerMin = topLeft - grow;
+			Vec2 cornerMax = topLeft + size + grow;
+			float slot = TEXT_SLOT * static_cast<float>(batched);
+
+			Vertex a(cornerMin, color);
+			Vertex b(Vec2(cornerMax.x, cornerMin.y), color);
+			Vertex c(cornerMax, color);
+			Vertex d(Vec2(cornerMin.x, cornerMax.y), color);
+			a.texCoord = Vec2(uvMin.x + slot, uvMin.y);
+			b.texCoord = Vec2(uvMax.x + slot, uvMin.y);
+			c.texCoord = Vec2(uvMax.x + slot, uvMax.y);
+			d.texCoord = Vec2(uvMin.x + slot, uvMax.y);
+			vertices.insert(vertices.end(), {a, b, c, a, c, d});
+
+			const std::string bounds = "u_Bounds[" + std::to_string(batched) + "]";
+			textDilationShader->setFloat4(bounds, Vec4(glyph->texCoordMin.x, glyph->texCoordMin.y,
+					glyph->texCoordMax.x, glyph->texCoordMax.y));
+			textDilationShader->setFloat2("u_Radius", uvGrow);
+			if (++batched == TEXT_BATCH_GLYPHS) {
+				flushBatch();
+			}
+		} else if (radius > 0.0f) {
+			for (uint32_t i = 0; i < STROKE_TEXT_SAMPLES; ++i) {
+				float angle = 2.0f * PI * static_cast<float>(i) / static_cast<float>(STROKE_TEXT_SAMPLES);
+				Vec2 offset(radius * std::cos(angle), radius * std::sin(angle));
+				window.drawQuad(Mat4::translatedBy(transform, topLeft + offset), size, color,
+						font.getTexture(), nullptr, blendMode, glyph->texCoordMin, glyph->texCoordMax);
+			}
+		} else {
+			window.drawQuad(Mat4::translatedBy(transform, topLeft), size, color, font.getTexture(),
+					nullptr, blendMode, glyph->texCoordMin, glyph->texCoordMax);
+		}
 	}
 
-	BlendMode blendMode = blendModeFor(currentState().compositeOperation);
-
-	if (radius <= 0.0f) {
-		window.drawQuad(Mat4::translatedBy(transform, topLeft), glyphSize, color, texture, nullptr,
-				blendMode, texCoordMin, texCoordMax);
-		return;
-	}
-
-	for (uint32_t i = 0; i < samples; ++i) {
-		float angle = 2.0f * PI * static_cast<float>(i) / static_cast<float>(samples);
-		Vec2 offset(radius * std::cos(angle), radius * std::sin(angle));
-		window.drawQuad(Mat4::translatedBy(transform, topLeft + offset), glyphSize, color, texture,
-				nullptr, blendMode, texCoordMin, texCoordMax);
-	}
+	flushBatch();
 }
 
 void Canvas::applyClip() {
@@ -2149,12 +2450,28 @@ void Canvas::rebuildClipMask() {
 	}
 	std::reverse(chain.begin(), chain.end());
 
-	window.beginClipMaskBuild();
-	for (std::size_t i = 0; i < chain.size(); ++i) {
-		window.addClipMaskLayer(chain[i]->transform, chain[i]->triangles.data(),
-				chain[i]->triangles.size(), static_cast<int>(i));
+	/* A mask lives in one target's stencil buffer: the leaf's, and only the ancestors built there. */
+	RenderWindow::ClipSurface surface;
+	std::vector<RenderWindow::ClipLayer> layers;
+	if (!chain.empty()) {
+		const ClipMaskLayer& leaf = *chain.back();
+		surface = RenderWindow::ClipSurface{leaf.framebuffer, leaf.targetWidth, leaf.targetHeight};
+		for (const ClipMaskLayer* layer : chain) {
+			if (layer->framebuffer == leaf.framebuffer) {
+				layers.push_back({&layer->view, &layer->transform, layer->triangles.data(),
+						layer->triangles.size()});
+			}
+		}
 	}
-	window.endClipMaskBuild(static_cast<int>(chain.size()));
+
+	window.buildClipMask(surface, layers);
+	clipMaskClearCount = window.getClearCount();
+}
+
+void Canvas::restoreClipAfterClear() {
+	if (currentState().clipMask && clipMaskClearCount != window.getClearCount()) {
+		rebuildClipMask();
+	}
 }
 
 void Canvas::clip(FillRule rule) {
@@ -2212,6 +2529,11 @@ void Canvas::clipSubpaths(const std::vector<Subpath>& pathSubpaths, FillRule rul
 	auto layer = std::make_shared<ClipMaskLayer>();
 	layer->transform = state.transform;
 	layer->parent = state.clipMask;
+	layer->view = window.getActiveView();
+	const RenderWindow::ClipSurface surface = window.getActiveSurface();
+	layer->framebuffer = surface.framebuffer;
+	layer->targetWidth = surface.width;
+	layer->targetHeight = surface.height;
 	for (std::size_t i = 0; i < pathPoints.size(); ++i) {
 		if (classification.isHole[i]) {
 			continue;
@@ -2238,6 +2560,7 @@ void Canvas::clipSubpaths(const std::vector<Subpath>& pathSubpaths, FillRule rul
 }
 
 void Canvas::fillRect(float x, float y, float width, float height) {
+	restoreClipAfterClear();
 	const State& state = currentState();
 	if (shadowIsVisible()) {
 		submitShadowQuad(Vec2(x, y), Vec2(width, height));
@@ -2247,6 +2570,7 @@ void Canvas::fillRect(float x, float y, float width, float height) {
 }
 
 void Canvas::strokeRect(float x, float y, float width, float height) {
+	restoreClipAfterClear();
 	const State& state = currentState();
 	const std::shared_ptr<CanvasPattern>& pattern = state.strokePattern;
 	if (state.strokePattern && !patternIsUsable(pattern.get())) {
@@ -2271,7 +2595,8 @@ void Canvas::strokeRect(float x, float y, float width, float height) {
 		std::vector<Vertex>& shadowVertices = scratchVertices;
 		shadowVertices.clear();
 		appendShadowStrokeVertices(corners, true, halfWidth, shadowVertices);
-		submitVertices(shadowVertices, shadowTransform(), shadowDrawColor().a < 255);
+		submitVertices(shadowVertices, shadowTransform(), strokeNeedsSingleCoverage(shadowDrawColor(),
+				nullptr, 1.0f, state.compositeOperation, false));
 	}
 
 	bool dashed = dashPatternIsActive(state.lineDash);
@@ -2297,7 +2622,8 @@ void Canvas::strokeRect(float x, float y, float width, float height) {
 	bool quadsStayJointive = state.lineWidth <= std::min(std::abs(width), std::abs(height));
 
 	if (dashed || featherWidth > 0.0f || !squareCornersMatchTheJoin || !quadsStayJointive) {
-		bool singleCoverage = strokeIsTranslucent(color, gradientForGeometry, state.globalAlpha);
+		bool singleCoverage = strokeNeedsSingleCoverage(color, gradientForGeometry, state.globalAlpha,
+				state.compositeOperation, pattern != nullptr);
 		std::vector<Vec2> corners = { Vec2(x, y), Vec2(x + width, y), Vec2(x + width, y + height),
 				Vec2(x, y + height) };
 
@@ -2489,6 +2815,7 @@ Color Canvas::blendReadyColor(const Color& color) const {
 }
 
 void Canvas::clearRect(float x, float y, float width, float height) {
+	restoreClipAfterClear();
 	const State& state = currentState();
 	window.drawQuad(Mat4::translatedBy(state.transform, Vec2(x, y)), Vec2(width, height),
 			Color::NO_COLOR, nullptr, nullptr, BlendMode::NONE);
@@ -2546,6 +2873,7 @@ void Canvas::fill(const Path2D& path, FillRule rule) {
 }
 
 void Canvas::fillSubpaths(const std::vector<Subpath>& pathSubpaths, FillRule rule) {
+	restoreClipAfterClear();
 	const State& state = currentState();
 	if (state.fillPattern && !patternIsUsable(state.fillPattern.get())) {
 		return;
@@ -2626,6 +2954,7 @@ void Canvas::stroke(const Path2D& path) {
 }
 
 void Canvas::strokeSubpaths(const std::vector<Subpath>& pathSubpaths) {
+	restoreClipAfterClear();
 	const State& state = currentState();
 	if (state.strokePattern && !patternIsUsable(state.strokePattern.get())) {
 		return;
@@ -2655,7 +2984,8 @@ void Canvas::strokeSubpaths(const std::vector<Subpath>& pathSubpaths) {
 			}
 			appendShadowStrokeVertices(subpath.points, subpath.closed, halfWidth, shadowVertices);
 		}
-		submitVertices(shadowVertices, shadowTransform(), shadowDrawColor().a < 255);
+		submitVertices(shadowVertices, shadowTransform(), strokeNeedsSingleCoverage(shadowDrawColor(),
+				nullptr, 1.0f, state.compositeOperation, false));
 	}
 
 	bool dashed = dashPatternIsActive(state.lineDash);
@@ -2682,8 +3012,9 @@ void Canvas::strokeSubpaths(const std::vector<Subpath>& pathSubpaths) {
 		}
 	}
 
-	/* A translucent stroke is drawn so each pixel blends once: its pieces overlap at every joint. */
-	bool singleCoverage = strokeIsTranslucent(color, gradient, state.globalAlpha);
+	/* Drawn so each pixel blends once whenever that shows: the pieces overlap at every joint. */
+	bool singleCoverage = strokeNeedsSingleCoverage(color, gradient, state.globalAlpha,
+			state.compositeOperation, pattern != nullptr);
 	if (pattern) {
 		submitPatternVertices(vertices, *pattern, singleCoverage);
 	} else {
@@ -2808,6 +3139,7 @@ void Canvas::drawImage(const std::shared_ptr<Texture2D>& texture, float dx, floa
 
 void Canvas::drawImage(const std::shared_ptr<Texture2D>& texture, float dx, float dy, float dWidth,
 		float dHeight) {
+	restoreClipAfterClear();
 	if (!texture || !texture->isValid()) {
 		return;
 	}
@@ -2823,6 +3155,7 @@ void Canvas::drawImage(const std::shared_ptr<Texture2D>& texture, float dx, floa
 
 void Canvas::drawImage(const std::shared_ptr<Texture2D>& texture, float sx, float sy, float sWidth,
 		float sHeight, float dx, float dy, float dWidth, float dHeight) {
+	restoreClipAfterClear();
 	if (!texture || !texture->isValid()) {
 		return;
 	}
@@ -2878,6 +3211,7 @@ TextBaseline Canvas::getTextBaseline() const {
 }
 
 void Canvas::fillText(const std::string& text, float x, float y) {
+	restoreClipAfterClear();
 	const State& state = currentState();
 	if (!state.font || !state.font->isValid()) {
 		return;
@@ -2906,42 +3240,16 @@ void Canvas::fillText(const std::string& text, float x, float y) {
 	 * included -- is simply skipped without moving the pen down, matching the real fillText: it
 	 * lays a string out on one line, full stop. */
 	if (shadowIsVisible()) {
-		Color shadowColorReady = blendReadyColor(shadowDrawColor());
-		float shadowRadius = state.shadowBlur * 0.5f;
-		Mat4 shadowTr = shadowTransform();
-
-		Vec2 shadowPen(startX, baselineY);
-		for (char32_t codepoint : codepoints) {
-			const Font::Glyph* glyph = state.font->getGlyph(codepoint);
-			if (!glyph) {
-				continue;
-			}
-
-			Vec2 topLeft = shadowPen + glyph->bearing * scale;
-			drawGlyphDilated(topLeft, glyph->size * scale, state.font->getTexture(),
-					glyph->texCoordMin, glyph->texCoordMax, shadowRadius, STROKE_TEXT_SAMPLES,
-					shadowColorReady, shadowTr);
-
-			shadowPen.x += glyph->advance * scale;
-		}
+		drawGlyphRun(codepoints, Vec2(startX, baselineY), scale,
+				pixelWidthToLocalUnits(state.transform, state.shadowBlur * 0.5f),
+				blendReadyColor(shadowDrawColor()), shadowTransform());
 	}
 
-	Vec2 pen(startX, baselineY);
-	for (char32_t codepoint : codepoints) {
-		const Font::Glyph* glyph = state.font->getGlyph(codepoint);
-		if (!glyph) {
-			continue;
-		}
-
-		Vec2 topLeft = pen + glyph->bearing * scale;
-		drawGlyphDilated(topLeft, glyph->size * scale, state.font->getTexture(), glyph->texCoordMin,
-				glyph->texCoordMax, 0.0f, 0, color, state.transform);
-
-		pen.x += glyph->advance * scale;
-	}
+	drawGlyphRun(codepoints, Vec2(startX, baselineY), scale, 0.0f, color, state.transform);
 }
 
 void Canvas::strokeText(const std::string& text, float x, float y) {
+	restoreClipAfterClear();
 	const State& state = currentState();
 	if (!state.font || !state.font->isValid() || state.lineWidth <= 0.0f) {
 		return;
@@ -2964,39 +3272,12 @@ void Canvas::strokeText(const std::string& text, float x, float y) {
 	/* The shadow dilates outward from the stroke's own already-dilated silhouette, not the bare
 	 * glyph -- see the class documentation's note on the text shadow approximation. */
 	if (shadowIsVisible()) {
-		Color shadowColorReady = blendReadyColor(shadowDrawColor());
-		float shadowRadius = halfWidth + state.shadowBlur * 0.5f;
-		Mat4 shadowTr = shadowTransform();
-
-		Vec2 shadowPen(startX, baselineY);
-		for (char32_t codepoint : codepoints) {
-			const Font::Glyph* glyph = state.font->getGlyph(codepoint);
-			if (!glyph) {
-				continue;
-			}
-
-			Vec2 topLeft = shadowPen + glyph->bearing * scale;
-			drawGlyphDilated(topLeft, glyph->size * scale, state.font->getTexture(),
-					glyph->texCoordMin, glyph->texCoordMax, shadowRadius, STROKE_TEXT_SAMPLES,
-					shadowColorReady, shadowTr);
-
-			shadowPen.x += glyph->advance * scale;
-		}
+		drawGlyphRun(codepoints, Vec2(startX, baselineY), scale,
+				halfWidth + pixelWidthToLocalUnits(state.transform, state.shadowBlur * 0.5f),
+				blendReadyColor(shadowDrawColor()), shadowTransform());
 	}
 
-	Vec2 pen(startX, baselineY);
-	for (char32_t codepoint : codepoints) {
-		const Font::Glyph* glyph = state.font->getGlyph(codepoint);
-		if (!glyph) {
-			continue;
-		}
-
-		Vec2 topLeft = pen + glyph->bearing * scale;
-		drawGlyphDilated(topLeft, glyph->size * scale, state.font->getTexture(), glyph->texCoordMin,
-				glyph->texCoordMax, halfWidth, STROKE_TEXT_SAMPLES, color, state.transform);
-
-		pen.x += glyph->advance * scale;
-	}
+	drawGlyphRun(codepoints, Vec2(startX, baselineY), scale, halfWidth, color, state.transform);
 }
 
 Canvas::TextMetrics Canvas::measureText(const std::string& text) const {

@@ -13,6 +13,7 @@
 #include "gl2d/Rect.hpp"
 #include "gl2d/Texture.hpp"
 #include "gl2d/Vertex.hpp"
+#include "gl2d/View.hpp"
 
 #include <memory>
 #include <optional>
@@ -22,6 +23,7 @@
 namespace gl2d {
 
 class RenderWindow;
+class Shader;
 
 /**
  * @brief How `stroke()` fills the gap between two consecutive segments at a shared point, in the
@@ -232,13 +234,16 @@ enum class TextBaseline {
  * - **A translucent stroke is blended once per pixel, a translucent fill's silhouette is not.**
  *   `stroke()` submits a triangle soup -- one quad per segment, a triangle closing each joint's
  *   inner side, the `lineJoin` geometry on its outer side, plus every feather band -- and around a
- *   joint those deliberately overlap. For a stroke that is not fully opaque (a color or
- *   `globalAlpha` below 1; the stops of a gradient are not inspected) the soup is drawn through the
- *   stencil buffer (`RenderWindow::drawTrianglesSingleCoverage`), so the first triangle over a pixel
+ *   joint those deliberately overlap. For a stroke where that shows (a color or `globalAlpha` below
+ *   1, a gradient with a translucent stop, a pattern, or a composite operation other than
+ *   `SourceOver`) the soup is drawn through the stencil buffer (`RenderWindow::drawTrianglesSingleCoverage`), so the first triangle over a pixel
  *   wins it and the others are rejected, as the real API's single-shape composite would give. It
  *   costs a second, colorless draw call of the same triangles, and on a target without a stencil
  *   buffer (a `RenderTexture` built with `withStencil = false`) it degrades to the overlapping
- *   draw. An opaque stroke -- the common case -- takes the plain path. A translucent *fill* is
+ *   draw. An opaque `SourceOver` stroke -- the common case -- takes the plain path. Dilated text
+ *   (`strokeText`, text shadows) follows the same rule, through a shader keeping the largest
+ *   coverage; where two neighbouring glyphs' dilations meet, the first one drawn wins the pixel.
+ *   A translucent *fill* is
  *   unaffected by this: its feather band still lays a slightly darker silhouette around it.
  * - **Still no filters, `arcTo`, or `transform(...)`.** A filter would need `PostProcessChain` wired
  *   into a per-draw-call pass this immediate pipeline has nowhere to insert; `arcTo`'s tangent-arc
@@ -274,7 +279,10 @@ enum class TextBaseline {
  *   -- each `clip()` intersects with whatever clip(s) were already active, and a sibling
  *   `save()`/`clip()`/`restore()` block never sees another one's leftover stencil writes -- because
  *   the whole chain of ancestor clip shapes is rebuilt from a cleared buffer on every `clip()`/
- *   `restore()` call rather than patched incrementally (see `Canvas::rebuildClipMask`). Two real
+ *   `restore()` call rather than patched incrementally (see `Canvas::rebuildClipMask`), each layer
+ *   through the view and on the render target of its own `clip()` call. A clip lasts until
+ *   `restore()`, across `RenderWindow::clear` too: the next `Canvas` draw rebuilds the mask the
+ *   clear wiped (draws made directly on the `RenderWindow` in between are not clipped). Two real
  *   gaps remain: the clip edge itself is not antialiased (a binary stencil test has no notion of a
  *   partially-covered pixel, unlike every other boundary this class draws), and, like
  *   `RenderWindow::setScissor` already was, this is window-global GL state, not scoped to this
@@ -1534,26 +1542,28 @@ private:
 			std::vector<Vertex>& out) const;
 
 	/**
-	 * @brief Draws one glyph's coverage quad, either once (`radius <= 0`) or dilated at
-	 * `samples` points around a circle of `radius` -- the shared building block `strokeText`'s
-	 * poor-man's outline and `fillText`/`strokeText`'s shadow pass both reduce to, since a shadow's
-	 * blur is approximated by the same dilation trick (see the class documentation).
+	 * @brief Draws a string's glyph quads, either once each (`radius <= 0`) or dilated by `radius`
+	 * -- the shared building block of `fillText`, `strokeText` and their shadow passes.
 	 *
-	 * @param topLeft Glyph quad's local top-left corner, before `transform`.
-	 * @param glyphSize Glyph quad's local size.
-	 * @param texture Font atlas texture to sample.
-	 * @param texCoordMin Glyph's texture coordinate at its quad's `(0, 0)` local corner.
-	 * @param texCoordMax Glyph's texture coordinate at its quad's `(glyphSize.x, glyphSize.y)` local
-	 * corner.
-	 * @param radius Dilation radius, in local units; `<= 0` draws a single undilated quad instead.
-	 * @param samples Points sampled around the dilation circle; ignored when `radius <= 0`.
+	 * An opaque `SourceOver` dilation is `STROKE_TEXT_SAMPLES` batched quads per glyph. Those quads
+	 * overlap, so a translucent color or another composite operation goes through a shader that keeps
+	 * the largest of the samples instead, drawn with single coverage per pixel.
+	 *
+	 * @param codepoints String to draw; codepoints without a glyph are skipped.
+	 * @param origin Pen start on the baseline, before `transform`.
+	 * @param scale Ratio of the character size to the font's baked size.
+	 * @param radius Dilation radius, in local units.
 	 * @param color Tint color, already `blendReadyColor`'d by the caller.
-	 * @param transform Local-to-world transform this glyph draws through.
+	 * @param transform Local-to-world transform the glyphs draw through.
 	 */
-	void drawGlyphDilated(const Vec2& topLeft, const Vec2& glyphSize,
-			const std::shared_ptr<Texture2D>& texture, const Vec2& texCoordMin,
-			const Vec2& texCoordMax, float radius, uint32_t samples, const Color& color,
-			const Mat4& transform);
+	void drawGlyphRun(const std::u32string& codepoints, const Vec2& origin, float scale, float radius,
+			const Color& color, const Mat4& transform);
+
+	/**
+	 * @brief Rebuilds the clip mask if a `clear()` wiped it since it was built: the clip lasts until
+	 * `restore()`. Called by every drawing method.
+	 */
+	void restoreClipAfterClear();
 
 	/**
 	 * @brief Applies (or lifts) `currentState().clipRect` on `window`, in the style of
@@ -1653,6 +1663,13 @@ private:
 		/** @brief Local-to-world transform this layer's `triangles` draw through. */
 		Mat4 transform = Mat4::identity();
 
+		/** @brief View and render target active at the `clip()` call: a later rebuild uses these, not
+		 * whatever is active by then. */
+		View view;
+		uint32_t framebuffer = 0;
+		int targetWidth = 0;
+		int targetHeight = 0;
+
 		/** @brief This layer's path, already triangulated (ear-clipped, holes bridged) the same way
 		 * `fill()`'s geometry is -- unfeathered, since a binary stencil test has no edge to feather. */
 		std::vector<Vertex> triangles;
@@ -1664,6 +1681,12 @@ private:
 
 	RenderWindow& window;
 	std::vector<State> stateStack;
+
+	/* window.getClearCount() when the clip mask was last built. */
+	uint64_t clipMaskClearCount = 0;
+
+	/* Built by the first translucent dilated text. */
+	std::shared_ptr<Shader> textDilationShader;
 
 	/* save() calls refused for hitting the stack cap and not yet paid back by a restore(). */
 	std::size_t overflowedSaveCount = 0;

@@ -1349,6 +1349,7 @@ void RenderWindow::clearBoundTarget(const Color& color) {
 	 * leave the previous frame's pixels everywhere else. A clear wipes the whole target. */
 	glDisable(GL_SCISSOR_TEST);
 	glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+	++clearCount;
 	applyScissor();
 
 	/* Disables the exact-shape clip *test*, independent of the buffer clear just above: leaving a
@@ -1589,23 +1590,7 @@ void RenderWindow::bindRenderTarget(uint32_t framebufferId, int width, int heigh
 
 	glBindFramebuffer(GL_FRAMEBUFFER, framebufferId);
 
-	Vec2 viewportPosition;
-	Vec2 viewportSize;
-	resolveViewportPixels(*view, width, height, viewportPosition, viewportSize);
-
-	/* `resolveViewportPixels` returns a top-left-origin, Y-down position (gl2d convention), but
-	 * `glViewport` takes a bottom-left-origin position -- flip Y to convert between the two. */
-	/* Each edge is rounded on its own rather than truncating a position and a size: with a fractional
-	 * viewport (split-screen at an odd window size) two adjacent views then share the exact same edge,
-	 * where truncating left up to a pixel of gap or overlap between them. */
-	int viewportLeft = static_cast<int>(std::lround(viewportPosition.x));
-	int viewportRight = static_cast<int>(std::lround(viewportPosition.x + viewportSize.x));
-	int viewportTop = static_cast<int>(std::lround(viewportPosition.y));
-	int viewportBottom = static_cast<int>(std::lround(viewportPosition.y + viewportSize.y));
-	glViewport(viewportLeft, height - viewportBottom, viewportRight - viewportLeft,
-			viewportBottom - viewportTop);
-	activeRenderView = view;
-	updateCullBounds(*view);
+	applyView(*view, width, height);
 
 	/* scissorRect's Y-flip depends on the active target's height, so it must be redone here whenever
 	 * the target changes -- e.g. window vs. a RenderTexture of a different size. Width has no such
@@ -1626,6 +1611,64 @@ void RenderWindow::bindRenderTarget(uint32_t framebufferId, int width, int heigh
 	} else {
 		glDisable(GL_STENCIL_TEST);
 	}
+}
+
+void RenderWindow::applyView(const View& view, int width, int height) {
+	Vec2 viewportPosition;
+	Vec2 viewportSize;
+	resolveViewportPixels(view, width, height, viewportPosition, viewportSize);
+
+	/* `resolveViewportPixels` returns a top-left-origin, Y-down position (gl2d convention), but
+	 * `glViewport` takes a bottom-left-origin position -- flip Y to convert between the two. */
+	/* Each edge is rounded on its own rather than truncating a position and a size: with a fractional
+	 * viewport (split-screen at an odd window size) two adjacent views then share the exact same edge,
+	 * where truncating left up to a pixel of gap or overlap between them. */
+	int viewportLeft = static_cast<int>(std::lround(viewportPosition.x));
+	int viewportRight = static_cast<int>(std::lround(viewportPosition.x + viewportSize.x));
+	int viewportTop = static_cast<int>(std::lround(viewportPosition.y));
+	int viewportBottom = static_cast<int>(std::lround(viewportPosition.y + viewportSize.y));
+	glViewport(viewportLeft, height - viewportBottom, viewportRight - viewportLeft,
+			viewportBottom - viewportTop);
+	activeRenderView = &view;
+	updateCullBounds(view);
+}
+
+RenderWindow::ClipSurface RenderWindow::getActiveSurface() const {
+	return ClipSurface{activeFramebufferId, activeRenderTargetWidth, activeRenderTargetHeight};
+}
+
+const View& RenderWindow::getActiveView() const {
+	return *activeRenderView;
+}
+
+uint64_t RenderWindow::getClearCount() const {
+	return clearCount;
+}
+
+void RenderWindow::buildClipMask(const ClipSurface& surface, const std::vector<ClipLayer>& layers) {
+	if (!isValid()) {
+		return;
+	}
+
+	makeContextCurrent();
+
+	const ClipSurface previous = getActiveSurface();
+	const View* previousView = activeRenderView;
+	if (!layers.empty()) {
+		if (surface.framebuffer != 0 && glIsFramebuffer(surface.framebuffer) != GL_TRUE) {
+			return;
+		}
+		bindRenderTarget(surface.framebuffer, surface.width, surface.height, previousView);
+	}
+
+	beginClipMaskBuild();
+	for (std::size_t i = 0; i < layers.size(); ++i) {
+		applyView(*layers[i].view, surface.width, surface.height);
+		addClipMaskLayer(*layers[i].transform, layers[i].vertices, layers[i].count, static_cast<int>(i));
+	}
+	endClipMaskBuild(static_cast<int>(layers.size()));
+
+	bindRenderTarget(previous.framebuffer, previous.width, previous.height, previousView);
 }
 
 void RenderWindow::updateCullBounds(const View& view) {
@@ -1793,16 +1836,19 @@ float RenderWindow::resolveTextureSlot(const std::shared_ptr<Texture2D>& texture
 }
 
 /**
- * @brief Swaps a quad's Y texture coordinates if its texture stores pixels bottom-to-top.
+ * @brief Mirrors a quad's Y texture coordinates if its texture stores pixels bottom-to-top.
  *
  * @param texture Texture the quad samples from; a null or invalid texture is left alone.
- * @param texCoordMin Top-left texture coordinate, swapped in place with `texCoordMax`'s Y if flipped.
- * @param texCoordMax Bottom-right texture coordinate, swapped in place with `texCoordMin`'s Y if flipped.
+ * @param texCoordMin Top-left texture coordinate, its Y replaced by `1 - y` if flipped.
+ * @param texCoordMax Bottom-right texture coordinate, its Y replaced by `1 - y` if flipped.
  */
 static void applyPixelsFlippedTexCoords(const std::shared_ptr<Texture2D>& texture, Vec2& texCoordMin,
 		Vec2& texCoordMax) {
 	if (texture && texture->isValid() && texture->arePixelsFlipped()) {
-		std::swap(texCoordMin.y, texCoordMax.y);
+		/* Not a swap of the two: that only mirrors the full texture, and picks the opposite half of it
+		 * for a source rectangle. */
+		texCoordMin.y = 1.0f - texCoordMin.y;
+		texCoordMax.y = 1.0f - texCoordMax.y;
 	}
 }
 
@@ -2114,7 +2160,7 @@ void RenderWindow::ensureCacheCapacity(PrimitiveCache& cache, uint32_t vertexCou
  * sampled, and Y-mirrored (`1 - y`) for a texture whose pixels are stored upside down.
  *
  * The per-vertex counterpart of `applyPixelsFlippedTexCoords`, which only has a quad's two corners
- * to swap. `1 - y` rather than a swap also holds under `Repeat` wrapping, where it samples the same
+ * to mirror. `1 - y` also holds under `Repeat` wrapping, where it samples the same
  * mirrored row. Without it, a `RenderTexture`-backed `CanvasPattern` came out upside down as soon
  * as `Canvas` routed it here (any antialiased quad, every `fill`/`stroke`) rather than through
  * `drawQuad`.

@@ -261,6 +261,9 @@ void Path2D::arc(float x, float y, float radius, float startAngle, float endAngl
 
 	std::vector<Vec2> arcPoints = buildEllipseArcPoints(x, y, radius, radius, 0.0f, startAngle,
 			endAngle, counterclockwise);
+	if (arcPoints.empty()) {
+		return;
+	}
 
 	if (subpaths.empty()) {
 		subpaths.push_back(Subpath());
@@ -274,6 +277,9 @@ void Path2D::ellipse(float x, float y, float radiusX, float radiusY, float rotat
 
 	std::vector<Vec2> arcPoints = buildEllipseArcPoints(x, y, radiusX, radiusY, rotation,
 			startAngle, endAngle, counterclockwise);
+	if (arcPoints.empty()) {
+		return;
+	}
 
 	if (subpaths.empty()) {
 		subpaths.push_back(Subpath());

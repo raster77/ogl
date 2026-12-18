@@ -479,6 +479,53 @@ public:
 	 */
 	void endClipMaskBuild(int depth);
 
+	/** @brief A render target a clip mask can be built on: its framebuffer and pixel size. */
+	struct ClipSurface {
+		uint32_t framebuffer = 0;
+		int width = 0;
+		int height = 0;
+	};
+
+	/** @brief One layer of a clip mask, with the view it is read through. Borrowed for one call. */
+	struct ClipLayer {
+		const View* view = nullptr;
+		const Mat4* transform = nullptr;
+		const Vertex* vertices = nullptr;
+		std::size_t count = 0;
+	};
+
+	/**
+	 * @brief Describes the render target currently drawn into.
+	 *
+	 * @return Its framebuffer and size.
+	 */
+	ClipSurface getActiveSurface() const;
+
+	/**
+	 * @brief Returns the view of the render target currently drawn into.
+	 *
+	 * @return The window's view, or the active `RenderTexture`'s.
+	 */
+	const View& getActiveView() const;
+
+	/**
+	 * @brief Rebuilds a whole clip mask on a given target, each layer through its own view, then
+	 * goes back to the target and view that were active.
+	 *
+	 * Does nothing to the mask if `surface`'s framebuffer no longer exists.
+	 *
+	 * @param surface Target the mask belongs to.
+	 * @param layers Layers, root first; empty lifts the clip.
+	 */
+	void buildClipMask(const ClipSurface& surface, const std::vector<ClipLayer>& layers);
+
+	/**
+	 * @brief Counts the `clear()` calls, each of which wipes a stencil buffer and so any mask in it.
+	 *
+	 * @return Number of clears since construction.
+	 */
+	uint64_t getClearCount() const;
+
 	/**
 	 * @brief Clears the window and starts a new frame's batch.
 	 *
@@ -1210,6 +1257,15 @@ private:
 	void bindDefaultShader(const BlendMode& blendMode);
 
 	/**
+	 * @brief Points the viewport, the projection and the cull bounds at a view.
+	 *
+	 * @param view View to draw through; must outlive its use.
+	 * @param width Active target's width in pixels.
+	 * @param height Active target's height in pixels.
+	 */
+	void applyView(const View& view, int width, int height);
+
+	/**
 	 * @brief Binds a texture and a custom shader ahead of a draw call, batched or immediate.
 	 *
 	 * Binds `texture` (or the white texture if empty/invalid) to unit 0, then binds `customShader`
@@ -1437,6 +1493,8 @@ private:
 	/* Depth (layer count) of the clip mask held by clipMaskFramebuffer: the stencil value of every
 	 * pixel still inside the clip. drawTrianglesSingleCoverage builds on it. */
 	int clipMaskDepth = 0;
+
+	uint64_t clearCount = 0;
 
 	/* Rectangle passed to setScissor, in top-left-origin, Y-down pixels of the active render target;
 	 * empty while the scissor test is disabled (the default, or after resetScissor). */
