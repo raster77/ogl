@@ -99,7 +99,6 @@ build):
 | `imgui` | `ImGuiLayer` bridging Dear ImGui onto a `RenderWindow`, driving a scene with an ImGui control panel. |
 | `imguiglow` | An ImGui panel editing a `GlowEffect` scene live. |
 | `gamepad` | `Gamepad` real-time state and `Event::GamepadConnected`/`GamepadDisconnected`: a button grid, two stick visualizers and two trigger bars, plus a "last input" readout that names whichever button or axis was just pressed/moved. |
-| `audio` | `engine-audio` exercised side by side with `engine`: a playback-device dropdown (`AudioEngine::getAvailableDevices()`) that tears down and reopens every `Sound`/`Music` on selection, four formats decoded through `SoundBuffer`/`Sound` (WAV/OGG/MP3/FLAC) replayed on click, and a longer track streamed through `Music` with play/pause/stop/loop and a progress bar. |
 
 ## Tests
 
@@ -110,8 +109,7 @@ one covers.
 ## Consuming `gl2d` from another project
 
 This repo provides no `install()`/`find_package()` rule: the intended way to consume it is to
-`add_subdirectory()` the repo from an external project's `CMakeLists.txt` (see the comment in
-`engine-audio/CMakeLists.txt` about this).
+`add_subdirectory()` the repo from an external project's `CMakeLists.txt`.
 
 This approach is **the same on Linux and on Windows**: `add_subdirectory` and
 `target_link_libraries` are standard CMake mechanisms, and GL/X11 (Linux) or opengl32/gdi32
@@ -136,8 +134,6 @@ add_subdirectory(D:/Dev/eclipse-workspace-wx2/ogl ogl-build)
 
 add_executable(mygame src/Main.cpp)
 target_link_libraries(mygame PRIVATE engine)
-# if audio is needed:
-# target_link_libraries(mygame PRIVATE engine-audio)
 ```
 
 - `add_subdirectory(<source_path> <build_dir_name>)`'s 2nd argument is mandatory here because the

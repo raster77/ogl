@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Release build on Linux, static libraries: engine/engine-audio and their deps are linked into each
+# Release build on Linux, static libraries: engine and its deps are linked into each
 # executable. Output: build-release-static/examples/<name>/<name>
 set -euo pipefail
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Release build on Linux, shared libraries (GL2D_BUILD_SHARED=ON): libengine.so, libengine-audio.so,
+# Release build on Linux, shared libraries (GL2D_BUILD_SHARED=ON): libengine.so,
 # libglfw.so, libglad.so, libimgui.so. Every executable and shared library lands in
 # build-release-shared/bin.
 set -euo pipefail

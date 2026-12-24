@@ -1,5 +1,5 @@
 @echo off
-rem Release build with MinGW (MSYS2 ucrt64), static libraries: engine/engine-audio and their deps
+rem Release build with MinGW (MSYS2 ucrt64), static libraries: engine and its deps
 rem are linked into each executable. Output: build-release-static\examples\<name>\<name>.exe
 setlocal
 

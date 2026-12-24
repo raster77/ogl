@@ -1,4 +1,4 @@
-/* Written while applying todo-engine.md (point n°2 of audio-engine-cr.md, carried over to engine).
+/* Written while applying todo-engine.md (point n°2 of a code review).
  *
  * Paths are UTF-8. On Windows, engine's loaders handed the std::string to a narrow API ending in
  * fopen -- stbi_load for Texture2D, std::ifstream(std::string) for Font and SdfFont -- which reads

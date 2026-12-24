@@ -1,6 +1,6 @@
 @echo off
 rem Release build with MinGW (MSYS2 ucrt64), shared libraries (GL2D_BUILD_SHARED=ON): libengine.dll,
-rem libengine-audio.dll, glfw3.dll, libglad.dll, libimgui.dll. Every executable and DLL lands in
+rem glfw3.dll, libglad.dll, libimgui.dll. Every executable and DLL lands in
 rem build-release-shared\bin.
 setlocal
 

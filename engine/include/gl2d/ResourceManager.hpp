@@ -13,20 +13,16 @@ namespace gl2d {
  * requests for the same path load it only once.
  *
  * Meant for exactly the constructors this project already builds around a UTF-8 path and an
- * `isValid()` check -- `Texture2D`, `Font`, `SdfFont` here, `SoundBuffer` in `engine-audio` -- and
+ * `isValid()` check -- `Texture2D`, `Font`, `SdfFont` -- and
  * for the `std::shared_ptr<T>` those constructors' consumers already take (`Sprite`, `Text`,
- * `SdfText`, `Sound`, ...): `load` returns exactly that `shared_ptr`, so a call site that already
+ * `SdfText`, ...): `load` returns exactly that `shared_ptr`, so a call site that already
  * resolves its own resources by hand can start caching by changing one line to go through a
  * `ResourceManager` instead. A failed load (`isValid() == false`) is never cached, so a caller can
  * fix the path and retry without first calling `release`.
  *
  * Header-only, being a template -- like `Math.hpp`'s primitives, but for a different reason: this
  * one has no hot-path cost to worry about, just no single translation unit to instantiate every
- * `T` a consumer might need. `engine` and `engine-audio` each carry their own copy of this class
- * rather than sharing one, the same way `Utf8Path.hpp` isn't shared between them (see `CLAUDE.md`):
- * the two libraries stay independent siblings, and neither links the other. The audio copy is
- * `gl2d::audio::ResourceManager` in `gl2d/audio/ResourceManager.hpp`, so the two never share an
- * include path, a guard or a name (see that file for why it matters).
+ * `T` a consumer might need.
  *
  * Not thread-safe, matching every other class in this project that isn't explicitly documented
  * otherwise.
